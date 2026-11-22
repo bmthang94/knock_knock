@@ -384,3 +384,12 @@ tab 行 y 中心            283；图标中心 x = 424 / 516 / 612
 ## 已废弃的临时脚本
 
 之前探测用的 `.debug/k*.py`、`.debug/kk_*` 已清理，不用找。
+
+## macOS PlayCover 适配（0.1.5）
+
+- PlayCover 收不到虚拟键盘按键，按 Q 没反应；macOS 上改点触控界面右下角「...」气泡按钮，
+  实测圆心 (1425,892)。Windows 仍按 Q。
+- macOS 的控制器没有 `background_mode`，改用 `getattr` 读取；管理员权限警告只在 Windows 上出。
+- PlayCover 窗口约 2:1，截图被拉伸成 1920x1080，界面布局和 Windows 16:9 不同，
+  `screen.py` 里的 tab、关闭按钮、列表区、对话区、红点区、邀约按钮、弹窗取消按钮已按实测重标。
+- 时段四个方块（`PERIOD_POINTS`）、「次数用完」弹窗坐标仍是 Windows 数值，未单独在 macOS 上标定。

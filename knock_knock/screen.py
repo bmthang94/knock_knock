@@ -73,12 +73,15 @@ from one_dragon.base.geometry.rectangle import Rect
 # 大世界按 Q 直接唤出（实测最稳），点右下角「信息」图标是兜底
 KEY_INVOKE: str = 'q'
 WORLD_INFO_POINT: Point = Point(1783, 968)
+# macOS PlayCover 发不出键盘按键，只能点触控界面右下角的「...」气泡按钮
+# （实测圆心 (1425,892)，半径约 59）
+WORLD_INFO_TOUCH_POINT: Point = Point(1425, 892)
 # 大世界画面 pc_alt=true，点 UI 前要按住 Alt 解锁光标
 WORLD_INFO_PC_ALT: bool = True
 
 # ─── 画面锚点 ─────────────────────────────────────────────────
 SCREEN_TITLE_KEYWORD: str = 'knock knock'
-TITLE_AREA: Rect = Rect(380, 150, 700, 215)
+TITLE_AREA: Rect = Rect(330, 110, 700, 200)
 # 剩余邀约次数，实机形如「剩余邀约1/3」
 REMAIN_AREA: Rect = Rect(760, 250, 940, 305)
 REMAIN_KEYWORD: str = '剩余邀约'
@@ -87,25 +90,25 @@ PANEL_AREA: Rect = Rect(320, 110, 1600, 950)
 
 # ─── 顶部三个 tab ─────────────────────────────────────────────
 # 实机：tab 行 y 中心 283；图标中心 x = 424(联系人) / 516(会话) / 612(群聊)
-TAB_CONTACT_POINT: Point = Point(424, 283)
-TAB_CHAT_POINT: Point = Point(516, 283)
-TAB_GROUP_POINT: Point = Point(612, 283)
+TAB_CONTACT_POINT: Point = Point(358, 278)
+TAB_CHAT_POINT: Point = Point(464, 278)
+TAB_GROUP_POINT: Point = Point(571, 278)
 # 第一个 tab 是否高亮的取色区（判「有没有停在联系人列表」的辅助判据）
-TAB_CONTACT_AREA: Rect = Rect(370, 250, 480, 315)
+TAB_CONTACT_AREA: Rect = Rect(300, 245, 420, 315)
 TAB_HIGHLIGHT_YELLOW: list[list[int]] = [[20, 170, 170], [35, 255, 255]]
 TAB_HIGHLIGHT_MIN_RATIO: float = 60.0
 
 # ─── 关闭按钮 ─────────────────────────────────────────────────
 # 实机：右上角红色 X，红色区域 (1476,158) 88x58，中心 (1520,187)
-CLOSE_POINT: Point = Point(1520, 187)
-CLOSE_AREA: Rect = Rect(1440, 130, 1600, 240)
+CLOSE_POINT: Point = Point(1586, 158)
+CLOSE_AREA: Rect = Rect(1500, 110, 1660, 210)
 
 # ─── 左侧联系人列表 ───────────────────────────────────────────
 # OCR 搜索区（不用于点击）
-LIST_AREA: Rect = Rect(380, 330, 700, 900)
+LIST_AREA: Rect = Rect(300, 330, 660, 860)
 KEYWORD_ALL_CONTACTS: str = '全部联系人'
 # 滚轮落点：列表中部，避开底部「全部联系人」筛选条
-LIST_SCROLL_POINT: Point = Point(520, 620)
+LIST_SCROLL_POINT: Point = Point(465, 620)
 # 实测行距（只在 OCR 读不全时做兜底，正常都靠 OCR 定位）
 LIST_ROW_HEIGHT: int = 97
 # 实测首行名字文字框顶部 y（只做兜底；行中心在它下方约 12px）
@@ -121,11 +124,11 @@ CARD_AREA: Rect = Rect(700, 240, 1600, 950)
 CARD_NAME_AREA: Rect = Rect(860, 470, 1450, 580)
 KEYWORD_INVITE: str = '邀约'
 # 「邀约」按钮兜底坐标：实机 OCR 定位到的按钮文字中心
-INVITE_POINT: Point = Point(1136, 765)
-INVITE_BTN_AREA: Rect = Rect(900, 680, 1300, 830)
+INVITE_POINT: Point = Point(1157, 830)
+INVITE_BTN_AREA: Rect = Rect(900, 680, 1400, 920)
 
 # ─── 对话区（会话 tab 右侧）──────────────────────────────────
-CHAT_AREA: Rect = Rect(760, 280, 1620, 900)
+CHAT_AREA: Rect = Rect(671, 227, 1641, 943)
 KEYWORD_REPLY: str = 'REPLY'
 # 「REPLY」只是选项组的标签（气泡图标 + 文字），点它没有任何反应。
 # 真正能点的是标签下方那几条**纯白圆角长条**（选项按钮）。
@@ -175,7 +178,7 @@ DIALOG_CLICK_POINT: Point = Point(1160, 620)
 # 按颜色一把抓会把别人的行当成待处理会话，点错行然后原地空转。
 # 实测行右上角感叹号的几何：w≈19 h≈20~21，宽高比 0.9~1.0。
 # 区域要留足余量：实测感叹号中心 x≈656，给 ±40；纵向覆盖整个列表。
-EXCLAIM_AREA: Rect = Rect(616, 320, 700, 910)
+EXCLAIM_AREA: Rect = Rect(570, 320, 670, 860)
 EXCLAIM_MIN_AREA: float = 50.0
 EXCLAIM_MIN_W: int = 12
 EXCLAIM_MIN_H: int = 14
@@ -184,16 +187,16 @@ EXCLAIM_ASPECT_RANGE: tuple[float, float] = (0.6, 1.6)
 # 实测徽标 bbox (493,240)-(514,264)。原来区域 (480,235,530,275) 上边只留了 5px，
 # 界面稍有抖动或版本微调就会漏检 —— 这是「检测不到过期邀约」的可疑点之一，
 # 所以放宽到四周都有 15px 以上余量。
-TAB_BADGE_AREA: Rect = Rect(460, 225, 560, 295)
+TAB_BADGE_AREA: Rect = Rect(390, 200, 520, 290)
 # HSV 红色两段（跨 0 度）
 EXCLAIM_HSV_LOWER: list[list[int]] = [[0, 130, 130], [172, 130, 130]]
 EXCLAIM_HSV_UPPER: list[list[int]] = [[8, 255, 255], [180, 255, 255]]
 # 点某一行时用的 x（行底板中部，避开头像和感叹号）
-LIST_ROW_CLICK_X: int = 520
+LIST_ROW_CLICK_X: int = 465
 # 感叹号在行的**上部**（实测行顶 +11），行高约 82、中心在行顶 +41。
 # 所以点行时从感叹号 y 往下补 30 落在行中心区，比贴着行顶更稳。
 # 实测：行底板 422-504 中心 463，感叹号 y=433 -> 433+30=463 正好是中心。
-LIST_ROW_CLICK_Y_OFFSET: int = 30
+LIST_ROW_CLICK_Y_OFFSET: int = 35
 # 一个会话最多推进几步（实测 2-3 步就清，留余量）
 EXPIRED_MAX_STEPS: int = 8
 # 清理前先等界面画完：点完 tab 那一下界面会重绘，立刻截图可能抓到半成品/空列表，
@@ -268,10 +271,10 @@ KEYWORD_GOTO: str = '前往'
 KEYWORD_INVITE_EXHAUSTED: tuple[str, ...] = ('邀约次数已用完', '今天邀约次数')
 INVITE_EXHAUSTED_AREA: Rect = Rect(600, 470, 1350, 680)
 INVITE_EXHAUSTED_CONFIRM_POINT: Point = Point(978, 626)
-TRUST_CANCEL_POINT: Point = Point(827, 647)
+TRUST_CANCEL_POINT: Point = Point(811, 674)
 TRUST_CONFIRM_POINT: Point = Point(1129, 647)
 # 弹窗判据区（整条横幅）
-TRUST_DIALOG_AREA: Rect = Rect(300, 480, 1500, 720)
+TRUST_DIALOG_AREA: Rect = Rect(300, 480, 1500, 800)
 
 # ─── 等待时间（秒）────────────────────────────────────────────
 INVOKE_WAIT: float = 2.5

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ctypes
 import re
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -47,6 +48,7 @@ from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from one_dragon.utils import cv2_utils, str_utils
+from one_dragon.utils.debug_utils import save_debug_image
 from one_dragon.utils.log_utils import log
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.operation.transport import Transport
@@ -176,7 +178,7 @@ class KnockKnockApp(ZApplication):
           绝区零不认；
         - 键鼠事件只作用在**前台窗口**，窗口没置前等于白按。
         """
-        if not is_process_elevated():
+        if sys.platform == 'win32' and not is_process_elevated():
             # 只警告不阻断：某些环境下用户用其他方式提权，硬失败反而挡住正常使用
             log.warning(
                 'knock knock：当前进程没有管理员权限，'
@@ -185,9 +187,10 @@ class KnockKnockApp(ZApplication):
             )
 
         controller = self.ctx.controller
+        background_mode = getattr(controller, 'background_mode', False)
         if self._prev_background_mode is None:
-            self._prev_background_mode = controller.background_mode
-        if controller.background_mode:
+            self._prev_background_mode = background_mode
+        if background_mode:
             log.info('knock knock：后台手柄模式切到前台键鼠模式')
             controller.enable_foreground_mode()
         controller.active_window()
@@ -197,7 +200,7 @@ class KnockKnockApp(ZApplication):
         if self._prev_background_mode is None:
             return
         controller = self.ctx.controller
-        if self._prev_background_mode and not controller.background_mode:
+        if self._prev_background_mode and not getattr(controller, 'background_mode', False):
             gamepad_type = self.ctx.game_config.background_gamepad_type
             controller.enable_background_mode(gamepad_type)
             log.info('knock knock：已还原后台手柄模式')
@@ -212,6 +215,21 @@ class KnockKnockApp(ZApplication):
         if wait > 0:
             time.sleep(wait)
         return True
+
+    def _open_from_world(self) -> None:
+        """在大世界打开 knock knock。
+
+        macOS PlayCover 收不到虚拟键盘按键（按 Q 没反应），只能点触控界面右下角
+        的「...」气泡按钮；Windows 仍按 Q，不行再点 PC 界面右下角「信息」图标。
+        """
+        if sys.platform == 'darwin':
+            self._click(sc.WORLD_INFO_TOUCH_POINT, wait=sc.INVOKE_WAIT,
+                        pc_alt=sc.WORLD_INFO_PC_ALT)
+            return
+        self._tap(sc.KEY_INVOKE, wait=sc.INVOKE_WAIT)
+        if not self._in_knock_knock(self.screenshot()):
+            self._click(sc.WORLD_INFO_POINT, wait=sc.INVOKE_WAIT,
+                        pc_alt=sc.WORLD_INFO_PC_ALT)
 
     def _tap(self, key: str, wait: float = 0.0) -> None:
         """按一下键盘键，按完等 wait 秒。"""
@@ -577,19 +595,20 @@ class KnockKnockApp(ZApplication):
     @operation_node(name='唤出 knock knock', screenshot_before_round=False,
                     node_max_retry_times=8)
     def invoke_knock_knock(self) -> OperationRoundResult:
-        """按 Q 唤出界面，并确保停在**中间（会话）tab**。
+        """打开界面（Windows 按 Q，macOS 点触控「...」按钮），并确保停在**中间（会话）tab**。
 
-        按 Q 打开的界面默认就落在中间会话页，但**必须显式点一下中间 tab**：
+        打开后的界面默认就落在中间会话页，但**必须显式点一下中间 tab**：
         上一次运行可能停在联系人页，重开时不一定回到会话页；而会话页正是
         过期邀约挂着的地方，位置不对就清不到。
         """
         screen = self.screenshot()
         if not self._in_knock_knock(screen):
-            self._tap(sc.KEY_INVOKE, wait=sc.INVOKE_WAIT)
-            if not self._in_knock_knock(self.screenshot()):
-                # 兜底：点大世界右下角「信息」图标（大世界锁光标，要按住 Alt）
-                self._click(sc.WORLD_INFO_POINT, wait=sc.INVOKE_WAIT,
-                            pc_alt=sc.WORLD_INFO_PC_ALT)
+            self._open_from_world()
+            after_open = self.screenshot()
+            if not self._in_knock_knock(after_open):
+                log.info(f'打开入口后没认出 knock knock，画面文字：{self._ocr_texts(after_open)}')
+                save_debug_image(cv2.cvtColor(after_open, cv2.COLOR_BGR2RGB),
+                                 prefix='knock_knock_after_open')
                 return self.round_retry('已尝试唤出，等待界面', wait=1)
 
         # 显式点中间 tab，保证在会话页
@@ -652,7 +671,7 @@ class KnockKnockApp(ZApplication):
             # 兜底：关界面重开，重开一定落在会话 tab，再点联系人 tab
             self._click(sc.CLOSE_POINT, wait=sc.CLOSE_WAIT)
             if not self._in_knock_knock(self.screenshot()):
-                self._tap(sc.KEY_INVOKE, wait=sc.INVOKE_WAIT)
+                self._open_from_world()
             return self.round_retry('重开界面', wait=1)
 
         self._back_to_contact_list()
