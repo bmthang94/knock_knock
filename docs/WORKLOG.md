@@ -393,3 +393,10 @@ tab 行 y 中心            283；图标中心 x = 424 / 516 / 612
 - PlayCover 窗口约 2:1，截图被拉伸成 1920x1080，界面布局和 Windows 16:9 不同，
   `screen.py` 里的 tab、关闭按钮、列表区、对话区、红点区、邀约按钮、弹窗取消按钮已按实测重标。
 - 时段四个方块（`PERIOD_POINTS`）、「次数用完」弹窗坐标仍是 Windows 数值，未单独在 macOS 上标定。
+
+## 改用独立 ID（0.1.6）
+
+- 插件 ID 从 `knock_knock` 改成 `knock_knock_mac`（目录名、`APP_ID`、`plugin.json` 的 `id` 一致），
+  显示名加上 (macOS)。这样可以和上游 `knock_knock` 同时装在 `plugins/` 里互不覆盖。
+- 配置文件、运行记录按新 ID 另存：`config/<实例>/one_dragon/knock_knock_mac.yml`、
+  `config/<实例>/app_run_record/knock_knock_mac.yml`。

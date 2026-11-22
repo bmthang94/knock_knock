@@ -66,8 +66,8 @@ knock knock 只能在**录像店范围内**打开，所以脚本第一步先传�
 ## 代码结构
 
 ```
-plugins/knock_knock/            仓库根（github.com/kinggod899/knock_knock）
-├── knock_knock/                插件包，目录名 = APP_ID，整体打进 zip
+plugins/knock_knock_bmthang94/  仓库根（github.com/bmthang94/knock_knock，kinggod899/knock_knock 的 macOS 分支）
+├── knock_knock_mac/            插件包，目录名 = APP_ID，整体打进 zip
 │   ├── app.py                  状态机（15 节点 / 29 条边），键鼠输入层
 │   ├── screen.py               画面常量 + 实机标定值（含提权说明）
 │   ├── config.py               配置
@@ -87,7 +87,7 @@ plugins/knock_knock/            仓库根（github.com/kinggod899/knock_knock）
 
 ## 配置
 
-`config/<实例>/<分组>/knock_knock.yml`。在运行卡片上点齿轮可以改（FLYOUT 弹窗）。
+`config/<实例>/<分组>/knock_knock_mac.yml`。在运行卡片上点齿轮可以改（FLYOUT 弹窗）。
 
 | 键 | 默认 | 含义 |
 |---|---:|---|
@@ -105,9 +105,9 @@ plugins/knock_knock/            仓库根（github.com/kinggod899/knock_knock）
 ## 落点说明
 
 `plugins/*` 在主仓的 `.gitignore` 里，插件不进一条龙主仓，独立放在自己仓库
-`github.com/kinggod899/knock_knock`。本地这份就是那个仓库的工作副本，
-目录本身就是仓库根（`plugins/knock_knock/.git`），主仓不会追踪它。
+`github.com/bmthang94/knock_knock`。本地这份就是那个仓库的工作副本，
+目录本身就是仓库根（`plugins/knock_knock_bmthang94/.git`），主仓不会追踪它。
 
 发版走官方模板的工作流：改 `plugin.json` 的 `version` 并把 `versionCode` 加 1，
-推 `v<version>` tag，Actions 校验、打包 `knock_knock.zip` 并传 Release。
+推 `v<version>` tag，Actions 校验、打包 `knock_knock_mac.zip` 并传 Release。
 上架提交用插件市场的「提交插件」页，本仓 `README.md` 会作为详情页展示。

@@ -1,6 +1,6 @@
 screen_id: knock_knock_main
 screen_name: knock knock
-app_id: knock_knock
+app_id: knock_knock_mac
 pc_alt: false
 area_list:
 - area_name: 标题

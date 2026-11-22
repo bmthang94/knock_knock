@@ -1,6 +1,6 @@
 screen_id: knock_knock_contact
 screen_name: knock knock-联系人
-app_id: knock_knock
+app_id: knock_knock_mac
 pc_alt: false
 area_list:
 - area_name: 剩余邀约次数
