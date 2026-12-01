@@ -64,9 +64,18 @@ knock_knock/
 └── scripts/             本地校验与打包脚本
 ```
 
+## 通知
+
+结束后按全局及应用的节点细节通知设置发送成功次数、尝试次数、信赖已满跳过数，失败时附结束原因。关闭不发，仅失败只发失败，合并进入应用结束通知，逐条直接发送；手动停止不发摘要。
+
 ## 本地校验与打包
 
+CI 使用 OneDragon-Anyone/plugin-tools v1；保留本地 scripts 兼容现有校验命令。官方工具可克隆到忽略目录 `.plugin-tools` 后运行：
+
 ```shell
+git clone --depth 1 --branch v1 https://github.com/OneDragon-Anyone/plugin-tools.git .plugin-tools
+python .plugin-tools/scripts/validate_plugin.py --repo . --strict
+python .plugin-tools/scripts/build_zip.py --repo .
 python scripts/validate_plugin.py --strict
 python scripts/build_zip.py
 ```

@@ -34,3 +34,5 @@ Thumbs.db
 
 # Template tools checked out by CI
 .plugin-template/
+
+.plugin-tools/

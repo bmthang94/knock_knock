@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from one_dragon.base.config.notify_config import NotifyDetailMode
 from one_dragon.base.geometry.point import Point
 from one_dragon.base.geometry.rectangle import Rect
 from one_dragon.base.operation.application import application_const
@@ -49,6 +50,7 @@ from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from one_dragon.utils import cv2_utils, str_utils
 from one_dragon.utils.debug_utils import save_debug_image
+from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.operation.transport import Transport
@@ -127,6 +129,7 @@ class KnockKnockApp(ZApplication):
         self.no_available_found: bool = False
         # 需要在挑选代理人前把列表滚回顶部
         self._need_scroll_top: bool = True
+        self._homing_steps: int = 0
         # 进入前控制器的后台模式状态，退出时还原
         self._prev_background_mode: bool | None = None
 
@@ -140,11 +143,67 @@ class KnockKnockApp(ZApplication):
         self.remain_before = -1
         self.no_available_found = False
         self._need_scroll_top = True
+        self._homing_steps = 0
         self._use_keyboard_mouse()
 
     def after_operation_done(self, result: OperationResult) -> None:
         self._restore_input_mode()
+        try:
+            self._push_summary(result)
+        except Exception:
+            log.error('推送 knock knock 邀约摘要失败', exc_info=True)
         ZApplication.after_operation_done(self, result)
+
+    def _push_summary(self, result: OperationResult) -> None:
+        """任务结束后推送"今天成功邀约了几次"，按本应用的节点通知设置发送。
+
+        为什么放在这里而不是某个节点上：手动停在半路、次数用完提前收工、
+        异常中断都发生在不同节点，只有停止这一刻能拿到最终的成功次数。
+
+        规则跟框架的节点通知保持一致：
+        - 关闭：不发；
+        - 仅失败：只在任务失败时发；
+        - 合并：放进通知池，由框架在应用结束时并入合并消息；
+        - 逐条：直接推一条。
+        """
+        if self.ctx.run_context.is_context_stop:
+            return
+        if not self.ctx.notify_config.enable_notify:
+            return
+        if not self.ctx.run_context.is_app_need_notify(self.app_id):
+            return
+        mode = self.ctx.notify_config.get_app_detail_mode(self.app_id)
+        if mode == NotifyDetailMode.OFF.value.value:
+            return
+        if mode == NotifyDetailMode.ERROR_ONLY.value.value and result.success:
+            return
+
+        content = self._summary_text(result)
+        if content == '':
+            return
+        if mode == NotifyDetailMode.MERGE.value.value:
+            self.ctx.run_context.notify_pool.add(content=content)
+        else:
+            self.ctx.push_service.push_async(
+                title=self.ctx.notify_config.title,
+                content=content,
+            )
+
+    def _summary_text(self, result: OperationResult) -> str:
+        """摘要正文：成功次数是主信息，尝试次数和跳过数用来解释为什么没做满。"""
+        head = (f"{gt('任务')}「{gt(const.APP_NAME)}」"
+                f"{gt('成功邀约')} {self.invite_done}/{self.config.daily_invite_limit} {gt('次')}")
+
+        detail = (f"{gt('尝试')} {self.invite_attempts}/{self.config.max_invite_attempts} {gt('次')}，"
+                  f"{gt('信赖已满跳过')} {self.trust_full_count} {gt('个')}")
+        lines = [head, detail]
+
+        if not result.success:
+            # 停止原因常带「；」后的细节，推送只取第一段
+            reason = str(result.status).split('；')[0] if result.status else ''
+            if reason:
+                lines.append(f"{gt('结束原因')}：{reason}")
+        return '\n'.join(lines)
 
     # ─── 输入层：键鼠 ─────────────────────────────────────────
 
@@ -237,11 +296,25 @@ class KnockKnockApp(ZApplication):
         if wait > 0:
             time.sleep(wait)
 
-    def _scroll_list(self, down: int, wait: float = 0.0) -> None:
-        """在列表区滚轮。down 为正往下滚、为负往上滚。"""
-        self.ctx.controller.scroll(down, sc.LIST_SCROLL_POINT)
-        if wait > 0:
-            time.sleep(wait)
+    def _navigation_active(self) -> bool:
+        return self.ctx.run_context.is_context_running
+
+    def _scroll_list(self, down: int, wait: float = 0.0) -> bool:
+        """Positive means later contacts; PlayCover reverses wheel polarity.
+
+        Core multiplies by -5. A macOS magnitude of 0.2 emits one HID
+        wheel unit, retaining overlap between observations.
+        """
+        if not self._navigation_active():
+            return False
+        amount = -down / 5 if sys.platform == 'darwin' else down
+        self.ctx.controller.scroll(amount, sc.LIST_SCROLL_POINT)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if not self._navigation_active():
+                return False
+            time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+        return self._navigation_active()
 
     # ─── OCR 小工具 ───────────────────────────────────────────
 
@@ -553,11 +626,30 @@ class KnockKnockApp(ZApplication):
 
     # ─── 导航 ─────────────────────────────────────────────────
 
-    def _scroll_list_to_top(self) -> None:
-        """把联系人列表滚回顶部。滚轮不会循环，滚够次数一定停在顶。"""
-        for _ in range(8):
-            self._scroll_list(-3, wait=0.3)
-        time.sleep(sc.SCROLL_WAIT)
+    @staticmethod
+    def _row_positions(rows: list[AgentRow]) -> tuple:
+        return tuple((row.name, round(row.center.y / 5)) for row in rows)
+
+    def _scroll_list_to_top(self) -> bool:
+        """Bound homing and require readable, stationary observations."""
+        previous = self._read_agent_rows(self.screenshot())
+        if not previous:
+            return False
+        stationary = 0
+        while self._homing_steps < 150:
+            if not self._navigation_active():
+                return False
+            self._homing_steps += 1
+            if not self._scroll_list(-1, wait=sc.SCROLL_WAIT):
+                return False
+            rows = self._read_agent_rows(self.screenshot())
+            if not rows:
+                return False
+            stationary = stationary + 1 if self._row_positions(rows) == self._row_positions(previous) else 0
+            if stationary >= 2:
+                return True
+            previous = rows
+        return False
 
     def _back_to_contact_list(self) -> bool:
         """点顶部第一个 tab 回到联系人列表，回来了返回 True。
@@ -705,12 +797,18 @@ class KnockKnockApp(ZApplication):
             return self.round_success(status='次数已用完')
 
         if self._need_scroll_top:
-            self._scroll_list_to_top()
+            if self._homing_steps >= 150:
+                return self.round_fail('联系人回顶达到总步数上限')
+            if not self._scroll_list_to_top():
+                return self.round_retry("无法确认联系人列表顶部", wait=1)
             self._need_scroll_top = False
 
         # 翻页次数用固定上限，不用尝试次数：这里只是在找"谁看起来能约"，
         # 真正的尝试次数在 click_invite 里计。
+        stationary = 0
         for _ in range(sc.LIST_SCAN_MAX_PAGES):
+            if not self._navigation_active():
+                return self.round_wait('联系人导航已暂停')
             screen = self.screenshot()
             rows = self._read_agent_rows(screen)
             if len(rows) == 0:
@@ -724,6 +822,8 @@ class KnockKnockApp(ZApplication):
                     break
 
             if target is not None:
+                if not self._navigation_active():
+                    return self.round_wait('联系人导航已暂停')
                 self.current_agent = target.name
                 self.scanned_names.add(self.current_agent)
                 log.info(
@@ -734,12 +834,21 @@ class KnockKnockApp(ZApplication):
                 return self.round_success(status='已选中', data=self.current_agent)
 
             # 这一屏没有可邀约的，往下滚一屏再看；滚不动说明到底了
-            before_names = [row.name for row in rows]
-            self._scroll_list(2, wait=sc.SCROLL_WAIT)
+            before_positions = self._row_positions(rows)
+            if not self._scroll_list(1, wait=sc.SCROLL_WAIT):
+                return self.round_wait('联系人导航已暂停')
             after_rows = self._read_agent_rows(self.screenshot())
-            if [row.name for row in after_rows] == before_names:
-                log.info('列表已到底，没有可邀约的代理人了')
-                break
+            if not after_rows:
+                return self.round_retry("读不到联系人列表", wait=1)
+            if self._row_positions(after_rows) == before_positions:
+                stationary += 1
+                if stationary >= 2:
+                    log.info('列表连续两次未移动，没有可邀约的代理人了')
+                    break
+            else:
+                stationary = 0
+        else:
+            return self.round_retry('联系人扫描达到单轮上限，继续当前位置', wait=1)
 
         self.no_available_found = True
         return self.round_success(status='没有可邀约')
@@ -966,7 +1075,6 @@ class KnockKnockApp(ZApplication):
             return self.round_success(status='已扫描到上限')
 
         self._back_to_contact_list()
-        self._need_scroll_top = True
         return self.round_success(status='继续下一个')
 
     @node_from(from_name='点击邀约', status='已进对话')
@@ -1080,7 +1188,6 @@ class KnockKnockApp(ZApplication):
         和刷新 `remain_before`，读不到就只写读数。
         """
         self._back_to_contact_list()
-        self._need_scroll_top = True
 
         now = self._read_remain(self.screenshot())
         # 流程走完即计入成功，不看读数：读数只在联系人页可靠，会话页是 -1
