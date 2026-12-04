@@ -338,16 +338,28 @@ class Navigator:
             raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
 
     def _look(self) -> _Look:
-        self._guard(False)
-        frame = self.ports.screenshot()
-        if frame is None:
-            raise _Stop(NavStatus.UNSAFE_SCREEN, 'no_frame')
-        obs = self.sensors.observe(frame)
-        screen, _ = classify(obs)
-        if screen is not QuestScreen.WORLD_COMPANION:
-            self.facing_world = None
-            raise _Stop(NavStatus.UNSAFE_SCREEN, screen.value)
-        return _Look(frame, obs, screen)
+        """取一帧世界画面；弱证据的瞬时非世界帧最多复核两次，强对话证据立即停。"""
+        last: _Look | None = None
+        last_screen = QuestScreen.UNKNOWN
+        for attempt in range(3):
+            self._guard(False)
+            frame = self.ports.screenshot()
+            if frame is None:
+                raise _Stop(NavStatus.UNSAFE_SCREEN, 'no_frame')
+            obs = self.sensors.observe(frame)
+            screen, _ = classify(obs)
+            if screen is QuestScreen.WORLD_COMPANION:
+                return _Look(frame, obs, screen)
+            last = _Look(frame, obs, screen)
+            last_screen = screen
+            if screen in (QuestScreen.DIALOGUE, QuestScreen.CHOICE, QuestScreen.INTERTITLE):
+                self.facing_world = None
+                raise _Stop(NavStatus.UNSAFE_SCREEN, screen.value)
+            if attempt < 2:
+                self._sleep(0.3)
+        del last
+        self.facing_world = None
+        raise _Stop(NavStatus.UNSAFE_SCREEN, last_screen.value)
 
     def _sleep(self, seconds: float) -> None:
         self._guard(False)

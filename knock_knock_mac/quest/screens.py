@@ -125,14 +125,24 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
         and any(_is_intertitle_text(item) for item in items)
         and not any(_is_bottom_dialogue_text(item) for item in items)
     )
+    bottom_dialogue_text = any(_is_bottom_dialogue_text(item) for item in items)
+    if observation.hud_accompany:
+        # 世界 HUD 仍可见时，底部单个 OCR 噪声（按钮符号/景物误字）不能当对话文本。
+        bottom_dialogue_text = any(
+            _is_bottom_dialogue_text(item) and len(normalize(item.text)) >= 2
+            for item in items
+        )
+    arrow_only_dialogue = (
+        observation.continue_arrow is not None
+        and observation.continue_arrow[0] >= 1450
+        and observation.continue_arrow[1] >= 910
+        and not observation.hud_accompany
+    )
     dialogue = (
         observation.continue_arrow is not None
         and not valid_choice
         and not intertitle
-        and (
-            any(_is_bottom_dialogue_text(item) for item in items)
-            or (observation.continue_arrow[0] >= 1450 and observation.continue_arrow[1] >= 900)
-        )
+        and (bottom_dialogue_text or arrow_only_dialogue)
     )
 
     contactish = contact_list or card_anchors

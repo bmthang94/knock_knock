@@ -89,3 +89,10 @@ Implemented offline:
 - Pulse logs include `facing_world`, `target_bearing`, `facing_error`; close-range decisions are also exposed as `NavResult.facing_checks` for the live harness.
 
 Proof level: PROVEN-OFFLINE in the deterministic simulated world for left/right/behind close targets, ahead no-turn, overlapped-marker plate fallback, unexpected long turn movement, and unknown-facing readiness. LIVE-UNVERIFIED: exact real-world facing after blocked/sliding pulses, OCR plate positions near screen edges, and whether 0.08 s is enough for large turns without overshooting.
+
+
+## Unsafe-screen debounce update — 2026-12-04 night
+
+Live Remiel Type B evidence showed `unsafe_screen: dialogue` while the saved frame was still the Accompany-HUD world. Offline inspection found that the animated top-left `NE`/`V.` logo is not read by the classifier at all. The actual image-side false signal was `narration-arrow.png` matching the bottom-right double-chevron touch control at about `(1475,885)` with score `0.8819`. The failing run did not log OCR, so the exact noisy bottom OCR item cannot be reconstructed; because the saved arrow centre is below the old y>=900 arrow-only fallback, a transient bottom OCR noise item was probably the second required signal in the precise failing frame.
+
+Fixes: arrow-only dialogue evidence now requires y>=910 and no visible Accompany HUD; when the Accompany HUD is visible, one-character bottom OCR noise cannot count as dialogue text. `Navigator._look` also recaptures weak non-world classifications up to two times with 0.3 s gaps and stops only if all three agree. Positively identified dialogue/choice/intertitle remains immediate. Proof level: PROVEN-OFFLINE on the masked Remiel fixture and simulated-world debounce tests; LIVE-UNVERIFIED for the exact transient OCR noise because it was not recorded.
