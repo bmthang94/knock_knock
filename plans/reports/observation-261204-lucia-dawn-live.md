@@ -16,3 +16,9 @@ Status: PARTIAL. Plugin runner not used. Evidence dir (local, not in git): `.od-
 ## Notes
 - My generic loop clicked 15 times at (1612,668) on the world screen because OCR read HUD icons as choices; no visible effect, fixed (choices ignored on `大世界-普通`).
 - No money/purchase text seen. No Trust toast seen.
+
+## Update (after the user stood next to Lucia)
+- Interact (1577,803) next to Lucia opened a cutscene (`打开游戏` screen, 纸壳布 / Paper-Shell Bangboo at the 糖水铺). Choices (first picked): `好险….` | `….差点露馅了!`; later `卢西娅要回去睡觉了吗` (single). Narration cards need a centre click (960,540); dialogue boxes advance with (1555,980).
+- Ended with `呼...「白日使者见面会」顺利结束！`; Lucia said she promised 柚叶 and 真斗 to eat with them and must bring the player. Tracker became `和真斗对话`.
+- Trust panel for Lucia right after that: `亲近` reward still `未完成` (not claimable), so the level-up chain is NOT finished at this point.
+- `前往` took the player to the 不掩 (Buyan) restaurant door, then to a street 9.4 m from the target behind a lock shop; automatic following is blocked there (same kind of obstacle problem as the rooftop).
