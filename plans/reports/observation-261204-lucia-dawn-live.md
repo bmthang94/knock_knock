@@ -22,3 +22,9 @@ Status: PARTIAL. Plugin runner not used. Evidence dir (local, not in git): `.od-
 - Ended with `呼...「白日使者见面会」顺利结束！`; Lucia said she promised 柚叶 and 真斗 to eat with them and must bring the player. Tracker became `和真斗对话`.
 - Trust panel for Lucia right after that: `亲近` reward still `未完成` (not claimable), so the level-up chain is NOT finished at this point.
 - `前往` took the player to the 不掩 (Buyan) restaurant door, then to a street 9.4 m from the target behind a lock shop; automatic following is blocked there (same kind of obstacle problem as the rooftop).
+
+## Update: completed (manual run, plugin runner not used)
+- Reached 狛野真斗 with the camera-turn navigator from Task B (`.od-test/nav_trace/camera_nav.py nav`, FACE=1): plate `狛野真斗` at x~1130; interact needed small joystick nudges before it opened (plain label first, click did nothing).
+- Dialogue (first option each time): `真斗也过来了!` | ...; `听起来早有准备….` | `好周密的计划`; `原来是团伙作案`. Scenes: 释诡斋 door, breakfast with 怪啖屋 members. HUD toast `信赖度等阶提升` appeared at the end (first Trust toast seen in any run). Tracker became `和比利交谈`.
+- Trust panel for Lucia: `亲近` reward became `可领取`; claimed with `领取` (1261,452) then `确认` (980,776): 30 菲林 + `[契合]月夜大冒险` + 10000 丁尼. Row then `已领取`; `信赖` row `未完成`. `剩余邀约` still 2/3.
+- Clock: the 凌晨 change did not roll the weekday (星期三 before and after).
