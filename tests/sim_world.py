@@ -76,6 +76,7 @@ class SimWorld:
     player_radius: float = 0.8
     sliding: bool = True
     camera_drift: float = 0.25
+    move_scale: float = 1.0
 
     joystick_calls: int = 0
     dropped_calls: list[int] = field(default_factory=list)
@@ -179,7 +180,7 @@ class SimWorld:
             self.dropped_calls.append(self.joystick_calls)
         else:
             theta = wrap360(self.heading + phi)
-            speed = 31.0 * (hold_time / 0.9) * radius_fraction
+            speed = 31.0 * (hold_time / 0.9) * radius_fraction * self.move_scale
             dx = speed * math.cos(math.radians(theta))
             dy = -speed * math.sin(math.radians(theta))
             if self.inertia:
@@ -248,8 +249,18 @@ class SimWorld:
                 toast_text=None,
                 hud_accompany=False,
             )
+        items: tuple[OcrItem, ...] = ()
+        dx = frame.npc_x - frame.x
+        dy = frame.npc_y - frame.y
+        dist = math.hypot(dx, dy)
+        bearing = math.degrees(math.atan2(-dy, dx)) % 360.0 if dist else frame.heading
+        relative = wrap180(bearing - frame.heading)
+        if dist <= 28.0 and abs(relative) <= 105.0:
+            # 与 camera.py 的 19.5 px/deg 一致：相对镜头向左为正，屏幕 x 向左减小。
+            x = max(260.0, min(1440.0, 960.0 - relative * 19.5))
+            items = (OcrItem(text='露西', x=x, y=500.0),)
         return QuestObservation(
-            items=(),
+            items=items,
             option_icon_rows=(),
             continue_arrow=None,
             tracker_text='邀约同行',

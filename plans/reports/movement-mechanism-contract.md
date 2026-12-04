@@ -73,3 +73,19 @@ Owner fact accepted: orange arrow tip is body facing; yellow cone is camera fiel
 3. Enable `nav_blocked_memory`, deliberately hit a wall/NPC/object, and verify side-step ordering plus retest after six pulses.
 4. Enable `nav_camera_face` only after confirming the in-process `drag_to` reaches PlayCover reliably; count successful camera rotations vs attempts.
 5. Capture frames where body facing and camera heading differ by a large known angle; use them to design a better arrow-tip segmentation before adding `player_facing`.
+
+
+## Face-the-target update — 2026-12-04 evening
+
+Owner fact accepted: interaction works only when the character body faces the target; close distance and a visible/arrows nameplate are not sufficient. The arrow tip is body facing, but direct arrow-tip reading remains unreliable, so the Navigator now tracks facing from input instead.
+
+Implemented offline:
+
+- `NavConfig.face_before_interact=True` (default on), `face_tolerance_deg=25.0`, `face_turn_hold=0.08`, `face_max_turns=4`, `face_close_m=3.5`; config key `nav_face_before_interact` default true.
+- `Navigator.facing_world` is the world bearing of the latest accepted joystick push (`camera_heading + phi`). It is reset when a non-world screen is observed. Camera drags do not change it.
+- Close-range target bearing normally comes from the marker around `PLAYER_CENTER`. Only when the marker is almost exactly overlapped (`<2 px`, direction vector unusable) does the plate-x fallback apply: left/center/right of screen converted with camera heading.
+- When close and facing error exceeds 25°, the Navigator sends a full-deflection 0.08 s `face` pulse before normal approach/focus logic, up to 4 times per approach. A turn pulse moving more than 8 px disables further turn pulses for that approach.
+- `FOCUSED` requires the existing two-consecutive ARROWS + interact-button evidence and, when facing is known, error <=25°. Unknown facing still allows `FOCUSED` because the game's own arrows/button evidence is strong, but the result note is `facing_unknown`.
+- Pulse logs include `facing_world`, `target_bearing`, `facing_error`; close-range decisions are also exposed as `NavResult.facing_checks` for the live harness.
+
+Proof level: PROVEN-OFFLINE in the deterministic simulated world for left/right/behind close targets, ahead no-turn, overlapped-marker plate fallback, unexpected long turn movement, and unknown-facing readiness. LIVE-UNVERIFIED: exact real-world facing after blocked/sliding pulses, OCR plate positions near screen edges, and whether 0.08 s is enough for large turns without overshooting.

@@ -1410,6 +1410,7 @@ class KnockKnockApp(ZApplication):
                     use_route_dots=settings.nav_route_dots,
                     use_blocked_memory=settings.nav_blocked_memory,
                     use_camera_face=settings.nav_camera_face,
+                    face_before_interact=getattr(settings, 'nav_face_before_interact', True),
                 ),
             ),
             in_knock_knock=self._in_knock_knock,

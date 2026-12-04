@@ -357,3 +357,91 @@ def test_blocked_memory_flag_wall_side_step_still_focuses() -> None:
     result = run_world(world, cfg)
     assert result.status is NavStatus.FOCUSED
     assert any(row['kind'] == 'sweep' for row in result.log)
+
+
+def run_world_seeded(world: SimWorld, config: NavConfig | None = None, sensors: object | None = None):
+    """像同一场景中已经推过一次摇杆一样，预置 Navigator 的面向估计。"""
+    nav = Navigator(world.ports(), config=config, sensors=sensors or world.sensors())
+    original_reset = nav._reset
+
+    def seeded_reset() -> None:
+        original_reset()
+        nav.facing_world = world.facing
+
+    nav._reset = seeded_reset
+    return nav.navigate(profile())
+
+
+@pytest.mark.parametrize(
+    ('npc_x', 'npc_y', 'case'),
+    [
+        (0.0, -10.6, 'left'),
+        (0.0, 10.6, 'right'),
+        (-10.6, 0.0, 'behind'),
+    ],
+)
+def test_close_target_left_right_behind_turns_before_focus(npc_x: float, npc_y: float, case: str) -> None:
+    """2 m 左右近距目标：面向不对时先 short turn，不超过 4 次。"""
+    del case
+    cfg = NavConfig()
+    world = SimWorld(npc_x=npc_x, npc_y=npc_y, heading=0.0, facing=0.0)
+    result = run_world_seeded(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    face_rows = [row for row in result.log if row['kind'] == 'face']
+    assert 1 <= len(face_rows) <= cfg.face_max_turns
+    assert all(row['hold'] == pytest.approx(cfg.face_turn_hold) for row in face_rows)
+    assert face_rows[-1]['facing_error'] is not None
+    assert face_rows[-1]['facing_error'] > cfg.face_tolerance_deg
+    assert_limits(result, cfg)
+
+
+def test_close_target_already_ahead_needs_no_turn() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=10.6, npc_y=0.0, heading=0.0, facing=0.0)
+    result = run_world_seeded(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert not any(row['kind'] == 'face' for row in result.log)
+    assert_limits(result, cfg)
+
+
+def test_overlapped_marker_uses_nameplate_x_for_face_bearing() -> None:
+    """marker 与玩家重叠时不用零向量方位，而用名牌 x 推算世界方位。"""
+    cfg = NavConfig()
+    world = SimWorld(npc_x=0.0, npc_y=-5.0, heading=0.0, facing=0.0)
+
+    def overlapped_marker(frame):
+        marker = world.marker(frame)
+        if marker is None:
+            return None
+        dist = ((marker.x - 113.1) ** 2 + (marker.y - 102.2) ** 2) ** 0.5
+        if dist < 8.0:
+            from knock_knock_mac.quest.minimap import PLAYER_CENTER, Marker
+            return Marker(PLAYER_CENTER[0], PLAYER_CENTER[1], 'inside')
+        return marker
+
+    result = run_world_seeded(world, cfg, replace(world.sensors(), marker=overlapped_marker))
+    assert result.status is NavStatus.FOCUSED
+    face_rows = [row for row in result.log if row['kind'] == 'face']
+    assert face_rows
+    assert face_rows[0]['target_bearing'] == pytest.approx(90.0, abs=3.0)
+    assert_limits(result, cfg)
+
+
+def test_far_moving_turn_pulse_disables_further_turns() -> None:
+    """short turn 若异常走出超过 8 px，只转一次，随后交还正常接近流程。"""
+    cfg = NavConfig()
+    world = SimWorld(npc_x=0.0, npc_y=-20.0, heading=0.0, facing=0.0, move_scale=5.0)
+    result = run_world_seeded(world, cfg)
+    face_rows = [row for row in result.log if row['kind'] == 'face']
+    assert len(face_rows) == 1
+    assert face_rows[0]['d_px'] is not None and face_rows[0]['d_px'] > 8.0
+    assert_limits(result, cfg)
+
+
+def test_unknown_facing_can_focus_when_game_already_shows_valid_arrows() -> None:
+    """未知面向不推翻游戏自己的双箭头+按钮证据，但结果注明 facing_unknown。"""
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=10.6, npc_y=0.0, heading=0.0, facing=0.0), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert result.note == 'facing_unknown'
+    assert result.pulses == 0

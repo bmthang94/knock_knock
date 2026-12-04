@@ -220,3 +220,12 @@ class KnockKnockConfig(ApplicationConfig):
     @nav_camera_face.setter
     def nav_camera_face(self, new_value: bool) -> None:
         self.update('nav_camera_face', bool(new_value))
+
+    @property
+    def nav_face_before_interact(self) -> bool:
+        """交互前显式面向目标（只在配置文件里改，默认开）。"""
+        return bool(self.get('nav_face_before_interact', True))
+
+    @nav_face_before_interact.setter
+    def nav_face_before_interact(self, new_value: bool) -> None:
+        self.update('nav_face_before_interact', bool(new_value))

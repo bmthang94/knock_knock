@@ -119,6 +119,11 @@ class NavConfig:
     use_route_dots: bool = False
     use_blocked_memory: bool = False
     use_camera_face: bool = False
+    face_before_interact: bool = True
+    face_tolerance_deg: float = 25.0
+    face_turn_hold: float = 0.08
+    face_max_turns: int = 4
+    face_close_m: float = 3.5
     blocked_pulse_px: float = 1.5
     camera_face_min_m: float = 5.0
     feet_center: tuple[float, float] = (960.0, 820.0)
@@ -137,6 +142,7 @@ class NavResult:
     signals: tuple[ReasonCode, ...]
     focus_table: tuple[dict[str, Any], ...]
     note: str = ''
+    facing_checks: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -243,6 +249,11 @@ class Navigator:
         self._block_key = BlockKey('quest', None, (0, 0))
         self._last_route_bearing: float | None = None
         self._names: tuple[str, ...] = ()
+        self.facing_world: float | None = None
+        self.last_facing_error: float | None = None
+        self.last_target_bearing: float | None = None
+        self._face_turns = 0
+        self.facing_checks: list[dict[str, Any]] = []
 
     def navigate(self, profile: QuestProfile) -> NavResult:
         """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
@@ -257,9 +268,15 @@ class Navigator:
             for _ in range(self.cfg.max_rounds):
                 rd = self._measure_round(names)
                 states = rd.states
+                if rd.marker is not None and self._face_target(rd, rd.marker):
+                    continue
                 arrows = len(states) >= 2 and tuple(states[-2:]) == (FocusState.ARROWS, FocusState.ARROWS)
                 if arrows and self.sensors.can_click(rd.last.frame, states[-2:]):
-                    raise _Stop(NavStatus.FOCUSED)
+                    if self.last_facing_error is not None and self.last_facing_error > self.cfg.face_tolerance_deg:
+                        pass
+                    else:
+                        note = 'facing_unknown' if self.facing_world is None else ''
+                        raise _Stop(NavStatus.FOCUSED, note)
                 effective_last = states[-1]
                 if arrows:
                     self._pending_note = 'interact_missing'
@@ -308,6 +325,7 @@ class Navigator:
             signals=tuple(self.signals),
             focus_table=tuple(self.focus_table),
             note=note,
+            facing_checks=tuple(self.facing_checks),
         )
 
     def _emit(self, reason: ReasonCode) -> None:
@@ -327,6 +345,7 @@ class Navigator:
         obs = self.sensors.observe(frame)
         screen, _ = classify(obs)
         if screen is not QuestScreen.WORLD_COMPANION:
+            self.facing_world = None
             raise _Stop(NavStatus.UNSAFE_SCREEN, screen.value)
         return _Look(frame, obs, screen)
 
@@ -365,6 +384,7 @@ class Navigator:
             raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
         if not self.ports.joystick(x2, y2, self.cfg.pulse_move, hold):
             raise _Stop(NavStatus.INPUT_FAILED, kind)
+        self.facing_world = expected_theta(h, phi)
         self.pulses += 1
         self._block_note_pulse()
         self.elapsed += self.cfg.pulse_move + hold
@@ -398,11 +418,6 @@ class Navigator:
         if self._pending_note:
             note = f'{note};{self._pending_note}' if note else self._pending_note
             self._pending_note = ''
-        self._blocked = BlockedMemory()
-        self._block_key = BlockKey('quest', None, (0, 0))
-        self._last_route_bearing: float | None = None
-        self._names: tuple[str, ...] = ()
-
         h_est = heading_from_move(theta, phi) if state is MoveState.MOVED and theta is not None else None
         self.log.append({
             'pulse': self.pulses,
@@ -421,6 +436,9 @@ class Navigator:
             'radius': radius,
             'alpha': alpha,
             'source': source,
+            'facing_world': self.facing_world,
+            'target_bearing': self.last_target_bearing,
+            'facing_error': self.last_facing_error,
         })
         return _Pulse(state, shift, distance, theta, post)
 
@@ -523,10 +541,86 @@ class Navigator:
             'radius': 0.0,
             'alpha': None,
             'source': 'camera',
+            'facing_world': self.facing_world,
+            'target_bearing': self.last_target_bearing,
+            'facing_error': self.last_facing_error,
         })
         if not ok:
             raise _Stop(NavStatus.INPUT_FAILED, 'camera_drag')
         self._sleep(0.25)
+        return True
+
+    def _plate_fallback_bearing(self, rd: _Round, h: float) -> float | None:
+        """marker 与玩家重叠时用名牌屏幕 x 粗估目标方位。"""
+        label, _ = find_label(rd.last.obs.items, self._names)
+        if label is None:
+            return None
+        # 这里只需要左/前/右三个粗方向；名牌常被截到屏幕边缘，线性像素换算会严重低估侧后方角度。
+        if abs(float(label.x) - 960.0) <= CENTER_TOLERANCE_PX:
+            return h % 360.0
+        return (h + 90.0 if float(label.x) < 960.0 else h - 90.0) % 360.0
+
+    def _face_context(self, rd: _Round, marker: Marker, h: float) -> tuple[float | None, float | None, bool]:
+        """近距目标方位、面向误差和是否进入面向修正区。"""
+        dist_px = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
+        visible, meters = rd.offscreen
+        label, _ = find_label(rd.last.obs.items, self._names)
+        close = (
+            dist_px <= 25.0
+            or (visible and meters is not None and meters <= self.cfg.face_close_m)
+            or label is not None
+        )
+        bearing = target_bearing(marker, center=self.cfg.center)
+        # 只有几乎完全重叠、方位向量本身不可靠时才用名牌；5-8 px 的近距离 marker 仍然比粗左右判断准。
+        if dist_px < 2.0:
+            bearing = self._plate_fallback_bearing(rd, h) or bearing
+        error = None if self.facing_world is None or bearing is None else abs(wrap180(bearing - self.facing_world))
+        return bearing, error, close
+
+    def _face_target(self, rd: _Round, marker: Marker) -> bool:
+        """近距离开环转向：角色被摇杆推向目标方向，即使被挡也会改变身体朝向。"""
+        if not self.cfg.face_before_interact:
+            self.last_target_bearing = None
+            self.last_facing_error = None
+            return False
+        # 面向修正不得额外消耗 heading probe；没有现成朝向时先让正常接近流程建立它。
+        reading = rd.h_fan
+        h = reading[0] if reading is not None else self._last_h
+        if h is None:
+            self.last_target_bearing = None
+            self.last_facing_error = None
+            return False
+        source = 'fan' if reading is not None else 'last'
+        bearing, error, close = self._face_context(rd, marker, h)
+        self.last_target_bearing = bearing
+        self.last_facing_error = error
+        if close:
+            if error is None:
+                action = 'unknown'
+            elif error <= self.cfg.face_tolerance_deg:
+                action = 'aligned'
+            elif self._face_turns >= self.cfg.face_max_turns:
+                action = 'max_turns'
+            else:
+                action = 'turn'
+            self.facing_checks.append({
+                'pulse': self.pulses,
+                'h': h,
+                'facing_world': self.facing_world,
+                'target_bearing': bearing,
+                'facing_error': error,
+                'action': action,
+            })
+        if not close or bearing is None or error is None or error <= self.cfg.face_tolerance_deg:
+            return False
+        if self._face_turns >= self.cfg.face_max_turns:
+            return False
+        phi = joystick_phi(bearing, h)
+        pulse = self._send('face', h, bearing, phi, self.cfg.joy_radius, self.cfg.face_turn_hold, source=source)
+        self._face_turns += 1
+        # 转向脉冲意外走出太远时，下一轮回到正常接近，不继续原地扫角。
+        if pulse.state is MoveState.MOVED and pulse.d is not None and pulse.d > 8.0:
+            self._face_turns = self.cfg.face_max_turns
         return True
 
     def _navigate_step(self, rd: _Round) -> None:
