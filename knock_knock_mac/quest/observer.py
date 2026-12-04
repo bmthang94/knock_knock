@@ -77,7 +77,7 @@ def _coerce_one(item: Any) -> OcrItem | None:
 
 def _coerce_items(ocr: Any) -> tuple[OcrItem, ...]:
     if isinstance(ocr, dict):
-        raw_items: Iterable[Any] = ocr.get('ocr_texts', ())
+        raw_items: Iterable[Any] = ocr.get('ocr_texts', ocr.get('ocr', ()))
     elif ocr is None:
         raw_items = ()
     else:

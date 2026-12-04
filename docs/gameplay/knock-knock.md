@@ -492,3 +492,5 @@ Không có UI reset ở v1. Lối thoát cuối cùng: kiểm tra game thật đ
 | `timeout_*`, `max_steps`, `interact_no_effect`, `unacknowledged_click` | Automation không xác nhận được tiến triển; game giữ nguyên để bạn xử lý, sau đó chạy lại hoặc xóa đúng mục khóa nếu là lời mời treo. |
 | Các mã C/D khác | Mặc định: game giữ nguyên; tự xem màn hình, xử lý an toàn rồi chạy lại. |
 
+
+- 游戏内时钟与时段限制见 [game-clock.md](game-clock.md)。
