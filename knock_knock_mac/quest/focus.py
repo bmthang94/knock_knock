@@ -29,7 +29,8 @@ import numpy as np
 from ..trust.decisions import OcrItem
 from ..trust.textnorm import normalize
 
-LABEL_RECT: tuple[int, int, int, int] = (250, 220, 1450, 880)
+LABEL_RECT: tuple[int, int, int, int] = (250, 120, 1450, 880)
+_TRACKER_EXCLUSION: tuple[int, int, int, int] = (0, 130, 470, 340)
 WHITE_LEVEL = 200
 INTERACT_THRESHOLD = 0.85
 INTERACT_CENTER: tuple[int, int] = (1576, 801)
@@ -86,20 +87,34 @@ def _strip_arrows(text: str) -> str:
     return ''.join(ch for ch in text if ch not in _ARROW_GLYPHS)
 
 
+
+def _name_matches(item_text: str, wanted_name: str) -> bool:
+    """名牌包含规则；单字名必须 exact，否则「本月上新」之类店招会误中。"""
+    item = normalize(_strip_arrows(item_text))
+    name = normalize(wanted_name)
+    if not item or not name:
+        return False
+    if len(name) <= 1:
+        return item == name
+    return name in item
+
 def find_label(ocr_items: Iterable[OcrItem], names: Sequence[str]) -> tuple[OcrItem | None, bool]:
     """在名牌区里找文字恰好等于 NPC 名的 OCR 项，返回 ``(item, ambiguous)``。
 
     没有 → ``(None, False)``；唯一 → ``(item, False)``；出现多个不同位置的项 → ``(None, True)``。
     名牌文字包含 NPC 名也算命中（例如带箭头/称呼的完整名牌）；任务追踪区不在 LABEL_RECT 内。
     """
-    wanted = {normalize(name) for name in names if normalize(name)}
+    wanted = {name for name in names if normalize(name)}
     left, top, right, bottom = LABEL_RECT
     distinct: list[OcrItem] = []
+    tx1, ty1, tx2, ty2 = _TRACKER_EXCLUSION
     for item in ocr_items:
         if not (left <= item.x <= right and top <= item.y <= bottom):
             continue
-        item_text = normalize(_strip_arrows(item.text))
-        if not any(name in item_text for name in wanted):
+        # 左上角任务追踪也常常含有 NPC 名；它不是 NPC 头顶名牌。
+        if tx1 <= item.x <= tx2 and ty1 <= item.y <= ty2:
+            continue
+        if not any(_name_matches(item.text, name) for name in wanted):
             continue
         if all(abs(item.x - o.x) > 6 or abs(item.y - o.y) > 6 for o in distinct):
             distinct.append(item)
@@ -150,9 +165,10 @@ def _classify_label(frame: Any, item: OcrItem) -> FocusState:
         return FocusState.AMBIGUOUS
     gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
     clusters = _clusters(gray > WHITE_LEVEL, x0, y0)
+    text_min_width = 12 if len(normalize(_strip_arrows(item.text))) <= 1 else _TEXT_MIN_WIDTH
     texts = [
         c for c in clusters
-        if c.width >= _TEXT_MIN_WIDTH and c.x0 - _TEXT_CENTER_TOLERANCE <= item.x <= c.x1 + _TEXT_CENTER_TOLERANCE
+        if c.width >= text_min_width and c.x0 - _TEXT_CENTER_TOLERANCE <= item.x <= c.x1 + _TEXT_CENTER_TOLERANCE
     ]
     if not texts:
         return FocusState.AMBIGUOUS

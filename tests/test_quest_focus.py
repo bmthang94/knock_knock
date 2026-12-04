@@ -249,3 +249,34 @@ def test_offscreen_indicator_text_units() -> None:
     assert offscreen_indicator(None, simple_items(['1.2.3m', 'abc m', 'm'])) == (False, None)
     assert offscreen_indicator(None, simple_items(['11.9m', '12.0m'])) == (True, None)
     assert offscreen_indicator(None, simple_items(['11.9m', '11.9m'])) == (True, pytest.approx(11.9))
+
+
+def test_single_character_nameplate_is_exact_not_substring() -> None:
+    """实机本名牌就是单字 本；店招 本月上新 不能误当名牌。"""
+    from knock_knock_mac.quest.focus import find_label
+    from knock_knock_mac.trust.decisions import OcrItem
+
+    label, ambiguous = find_label((OcrItem('本', 300, 500),), ('本',))
+    assert label is not None and not ambiguous
+    label, ambiguous = find_label((OcrItem('◀本▶', 300, 500),), ('本',))
+    assert label is not None and not ambiguous
+    label, ambiguous = find_label((OcrItem('本月上新', 676, 363),), ('本',))
+    assert label is None and not ambiguous
+
+
+def test_live_ben_single_character_nameplate_arrows_masked() -> None:
+    """2026-12-04 实机近距本名牌 y169：LABEL_RECT 不能只从 y220 开始。"""
+    import cv2
+    from pathlib import Path
+    from knock_knock_mac.quest.focus import label_has_arrows
+    from knock_knock_mac.trust.decisions import OcrItem
+
+    path = Path(__file__).parent / 'fixtures' / 'quest' / 'focus' / 'ben_nameplate_arrows_masked.png'
+    frame = cv2.imread(str(path))
+    assert frame is not None
+    items = (
+        OcrItem('本', 640, 169),
+        OcrItem('本月上新', 1198, 382),
+        OcrItem('和本在『吟游唱针』见面', 234, 186),
+    )
+    assert label_has_arrows(frame, items, ('本',)).value == 'arrows'

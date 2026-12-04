@@ -206,3 +206,19 @@ def test_camera_heading_synthetic_fan(theta: float) -> None:
     heading = camera_heading(synthetic_fan(theta))
     assert heading is not None
     assert abs(angle_delta(heading, theta)) <= 3.0
+
+
+def test_ben_record_store_ringed_avatar_marker() -> None:
+    """2026-12-04 实机：本熊头圆形头像只有稀疏紫环证据，但仍应读作目标。"""
+    mini = read_mini('ben_record_store_avatar.png')
+    marker = find_marker(mini)
+    assert marker is not None
+    assert marker.kind == 'inside'
+    assert abs(marker.x - 126.5) <= 3.0
+    assert abs(marker.y - 145.5) <= 3.0
+
+
+def test_ringed_avatar_does_not_fire_on_player_arrow_false_circle() -> None:
+    """自由同行无目标帧里，玩家箭头形成的伪圆没有紫色外环证据。"""
+    for name in ('extra_nangong_dlg38_free_no_marker.png', 'extra_nangong_post_dialogue_free_no_marker.png'):
+        assert find_marker(read_mini(name)) is None

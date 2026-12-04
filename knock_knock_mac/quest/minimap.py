@@ -70,6 +70,11 @@ _MARKER_MIN_RADIUS = 6
 _MARKER_MAX_RADIUS = 18
 _MARKER_MIN_ACCEPT_RADIUS = 7
 
+# 2026-12-04 本「吟游唱针」实机样本：目标圆形头像外圈即使被遮挡，
+# 仍可能有少量紫色环像素；玩家箭头/地图线条的伪圆没有这个证据。
+_AVATAR_CIRCLE_RADIUS_RANGE = (17, 22)
+_AVATAR_RING_PURPLE_MIN = 8
+
 
 @dataclass(frozen=True)
 class Marker:
@@ -264,6 +269,42 @@ def purple_mask(mini: np.ndarray) -> np.ndarray:
     return mask
 
 
+
+def _find_ringed_avatar(mini: np.ndarray) -> tuple[float, float] | None:
+    """用灰度霍夫圆找圆形头像，再要求外圈/近外圈有少量紫色证据。"""
+    gray = cv2.cvtColor(mini, cv2.COLOR_BGR2GRAY)
+    circles = cv2.HoughCircles(
+        gray, cv2.HOUGH_GRADIENT, dp=1, minDist=18, param1=80, param2=20,
+        minRadius=_AVATAR_CIRCLE_RADIUS_RANGE[0], maxRadius=_AVATAR_CIRCLE_RADIUS_RANGE[1],
+    )
+    if circles is None:
+        return None
+    hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
+    yy, xx = np.ogrid[:MINIMAP_SIZE, :MINIMAP_SIZE]
+    best: tuple[int, float, float] | None = None
+    for raw_x, raw_y, radius in circles[0]:
+        x = float(raw_x)
+        y = float(raw_y)
+        r = float(radius)
+        center_distance = math.hypot(x - CENTER[0], y - CENTER[1])
+        if center_distance > _DISC_RADIUS:
+            continue
+        distance_map = np.sqrt((xx - x) ** 2 + (yy - y) ** 2)
+        annulus = (distance_map >= r - 3.0) & (distance_map <= r + 4.0)
+        purple = (
+            annulus
+            & (hsv[:, :, 0] >= 135) & (hsv[:, :, 0] <= 179)
+            & (hsv[:, :, 1] >= 30) & (hsv[:, :, 2] >= 80)
+        )
+        count = int(purple.sum())
+        if count < _AVATAR_RING_PURPLE_MIN:
+            continue
+        if best is None or count > best[0]:
+            best = (count, x, y)
+    if best is None:
+        return None
+    return best[1], best[2]
+
 def find_marker(img: Any) -> Marker | None:
     """找目标星标；没有或半径过小（只是虚线圆点）返回 None。"""
     try:
@@ -274,14 +315,17 @@ def find_marker(img: Any) -> Marker | None:
         purple_mask(mini), cv2.HOUGH_GRADIENT, dp=1, minDist=20,
         param1=100, param2=10, minRadius=_MARKER_MIN_RADIUS, maxRadius=_MARKER_MAX_RADIUS,
     )
-    if circles is None:
+    if circles is not None:
+        x, y, radius = max(circles[0], key=lambda c: c[2])
+        if radius >= _MARKER_MIN_ACCEPT_RADIUS:
+            distance = math.hypot(float(x) - CENTER[0], float(y) - CENTER[1])
+            return Marker(float(x), float(y), 'edge' if distance >= MARKER_EDGE_RADIUS else 'inside')
+    avatar = _find_ringed_avatar(mini)
+    if avatar is None:
         return None
-    x, y, radius = max(circles[0], key=lambda c: c[2])
-    if radius < _MARKER_MIN_ACCEPT_RADIUS:
-        return None
+    x, y = avatar
     distance = math.hypot(float(x) - CENTER[0], float(y) - CENTER[1])
     return Marker(float(x), float(y), 'edge' if distance >= MARKER_EDGE_RADIUS else 'inside')
-
 
 
 
