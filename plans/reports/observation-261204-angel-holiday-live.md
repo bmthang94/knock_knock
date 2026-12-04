@@ -1,6 +1,6 @@
 # Live observation: Nangong Yu Trust level-up `天使长的假日` (in progress)
 
-Date: 2026-12-04 (game Tuesday PM -> Wednesday AM). Driven by hand through the zzz_od MCP. Plugin runner was NOT used. Status: PARTIAL (reached the rooftop leg, not finished).
+Date: 2026-12-04 (game Tuesday PM -> Wednesday AM). Driven by hand through the zzz_od MCP. Plugin runner was NOT used. Status: DONE manually (event completed); plugin runner NOT used.
 
 ## Setup / game clock facts (observed)
 - Entry: schedule tab shows `[信赖]天使长的假日`; world tracker text `「妄想天使」的成员们似乎在争执着什么，向她们问问情况吧` with `[点击]前往任务目标` at about (219,255) (moves to (219,222) when the tracker text is one line). Clicking it opens the map (`前往` at (1739,858)); `前往` auto-travels to about 1.5 m from the first meeting.
@@ -33,3 +33,11 @@ Tracker then became `前往光映广场咖啡店的天台`; quest description `�
 - All choices were picked by position (first option), no preferred-answer evidence; the second option of every choice is unverified.
 - The 8 + 1 choice prompts above are not written into any profile yet; this event is a schedule-started `[信赖]` upgrade event, not a type-B card, so it likely needs a profile kind that does not exist yet.
 - Navigation relied on auto-travel (`前往`) plus pulses; the minimap route path is not used by the plugin.
+
+## Update: completed (same day, Wednesday AM)
+- Stairs: the rooftop leg needed the user to walk the character near the outdoor stairs; automated following failed (see plans/reports/nav-heading-analysis-261204.md). After that, the character stood next to Nangong Yu on the coffee-shop terrace (label `◀南宫羽▶` at x~650, not centered; interact click (1577,803) still started the dialogue).
+- Dialogue 3 (terrace): choices 10-13 (all first option): 不用为难自己 | 说说也没关系; 她们只是在关心最好的队长 | 南宫给自己的压力太大了; 南宫真了不起 | 但你不需要一个人扛; 我听见了哦 | 可以多依赖我一些. Tracker then became `和南宫羽一起返回『404』音乐现场`; `前往` auto-travel took the player into the 404 venue.
+- Dialogue 4 (404 venue, 南宫羽/千夏/爱芮): choices 14-17 (first option): 南宫今天很乖哦 | 除了偶尔会「工作模式」发作; 我可以继续当听众 | 随时欢迎; 我很荣幸 | 这算是升职吗?; 随时奉陪 | 下次我会更严格哦. Ended with `那么今后也请多指教吧，店长！`; tracker became `和比利交谈` (a different quest), so the level-up quest is gone.
+- Evidence of Trust change: Knock Knock shows red `!` badges on Nangong's avatar and trust icon; the Trust reward panel (click the smiley icon at about (1478,505)) lists `提升信赖至『亲近』可领取` with a `领取` button at (1262,452) (30 + 10000), and `提升信赖至『信赖』可领取` still `未完成`. I did NOT claim the reward. `剩余邀约` stayed 2/3 through the whole event including the next-day clock change.
+- Intertitle clicks needed: `爱芮和千夏回到了「404」，只留下被放逐的南宫队长在原地。` (click 960,540).
+- Open: second option of every choice unverified; 17 choice prompts total over 4 dialogues; no toast observed.
