@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from .blocked import BlockKey, BlockedMemory
+from .camera import CENTER_TOLERANCE_PX, camera_dx_for_degrees, facing_error_deg
 from .errors import ReasonCode
 from .focus import FocusState, can_click_interact, label_has_arrows, offscreen_indicator
 from .geometry import (
@@ -29,9 +31,12 @@ from .minimap import (
     marker_stable,
     target_bearing,
 )
+from .focus import find_label
+from .minimap import MarkerElevation, read_marker_elevation
 from .observer import QuestObservation, build_observation
 from .ports import QuestPorts
 from .profiles import QuestProfile
+from .route import PX_PER_M, RouteDot, find_route_dots, lookahead, order_chain
 from .screens import QuestScreen, classify
 from .shift import MoveState, Shift, agree, classify_move, measure, theta_move
 
@@ -111,6 +116,13 @@ class NavConfig:
     ambiguous_wait: float = 0.3
     max_rounds: int = 400
     absolute_camera_dirs: tuple[float, ...] = (0.0, 90.0, 180.0, -90.0)
+    use_route_dots: bool = False
+    use_blocked_memory: bool = False
+    use_camera_face: bool = False
+    blocked_pulse_px: float = 1.5
+    camera_face_min_m: float = 5.0
+    feet_center: tuple[float, float] = (960.0, 820.0)
+    feet_zone_px: float = 150.0
 
 
 @dataclass(frozen=True)
@@ -138,6 +150,8 @@ class NavSensors:
     focus: Callable[[Any, Sequence[Any], Sequence[str]], FocusState] | None = None
     can_click: Callable[[Any, Sequence[FocusState]], bool] | None = None
     offscreen: Callable[[Any, Sequence[Any]], tuple[bool, float | None]] | None = None
+    route: Callable[[Any], list[RouteDot]] | None = None
+    elevation: Callable[[Any], MarkerElevation] | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +170,8 @@ class _Round:
     states: tuple[FocusState, ...]
     label_present: bool
     offscreen: tuple[bool, float | None]
+    route_dots: tuple[RouteDot, ...] = ()
+    elevation: MarkerElevation = MarkerElevation.UNKNOWN
 
     @property
     def last(self) -> _Look:
@@ -201,6 +217,8 @@ class Navigator:
             focus=injected.focus or label_has_arrows,
             can_click=injected.can_click or can_click_interact,
             offscreen=injected.offscreen or offscreen_indicator,
+            route=injected.route or find_route_dots,
+            elevation=injected.elevation or read_marker_elevation,
         )
         self._reset()
 
@@ -221,11 +239,18 @@ class Navigator:
         self._inside_track: list[float | None] = []
         self._best_m: float | None = None
         self._pending_note = ''
+        self._blocked = BlockedMemory()
+        self._block_key = BlockKey('quest', None, (0, 0))
+        self._last_route_bearing: float | None = None
+        self._names: tuple[str, ...] = ()
 
     def navigate(self, profile: QuestProfile) -> NavResult:
         """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
         self._reset()
         names = profile.contact_name_texts
+        self._names = tuple(names)
+        self._block_key = BlockKey(profile.event_id, None, (0, 0))
+        self._blocked.clear()
         status = NavStatus.TIMEOUT_NAV
         note = 'max_rounds'
         try:
@@ -341,6 +366,7 @@ class Navigator:
         if not self.ports.joystick(x2, y2, self.cfg.pulse_move, hold):
             raise _Stop(NavStatus.INPUT_FAILED, kind)
         self.pulses += 1
+        self._block_note_pulse()
         self.elapsed += self.cfg.pulse_move + hold
         self._sleep(self.cfg.settle)
         post = self.ports.screenshot()
@@ -372,6 +398,10 @@ class Navigator:
         if self._pending_note:
             note = f'{note};{self._pending_note}' if note else self._pending_note
             self._pending_note = ''
+        self._blocked = BlockedMemory()
+        self._block_key = BlockKey('quest', None, (0, 0))
+        self._last_route_bearing: float | None = None
+        self._names: tuple[str, ...] = ()
 
         h_est = heading_from_move(theta, phi) if state is MoveState.MOVED and theta is not None else None
         self.log.append({
@@ -425,6 +455,8 @@ class Navigator:
             states=tuple(states),
             label_present=states[-1] is not FocusState.ABSENT,
             offscreen=self.sensors.offscreen(last.frame, last.obs.items),
+            route_dots=tuple(self.sensors.route(last.frame)) if self.cfg.use_route_dots else (),
+            elevation=self.sensors.elevation(last.frame) if self.cfg.use_route_dots else MarkerElevation.UNKNOWN,
         )
 
     def _count_progress(self, kind: str, progress: float) -> None:
@@ -434,6 +466,68 @@ class Navigator:
             self._no_progress += 1
         if self._no_progress >= self.cfg.max_no_progress:
             raise _Stop(NavStatus.NO_NET_PROGRESS, 'consecutive_no_progress')
+
+    def _goal_bearing(self, rd: _Round, marker: Marker) -> float:
+        """目标方位；开关打开时用路线前瞻点，没路线点回退头像方位。"""
+        fallback = target_bearing(marker, center=self.cfg.center)
+        if not self.cfg.use_route_dots or not rd.route_dots:
+            return fallback
+        chain = order_chain(
+            list(rd.route_dots),
+            start=self.cfg.center,
+            stair_flag=rd.elevation is MarkerElevation.UP,
+            marker=(marker.x, marker.y),
+            prev_bearing=self._last_route_bearing,
+        )
+        target = lookahead(chain, prev_bearing=self._last_route_bearing, stair_flag=rd.elevation is MarkerElevation.UP, start=self.cfg.center)
+        if target is None:
+            return fallback
+        self._last_route_bearing = target.bearing
+        return target.bearing
+
+    def _block_note_pulse(self) -> None:
+        if self.cfg.use_blocked_memory:
+            self._blocked.note_pulse(self._block_key)
+
+    def _camera_face_step(self, rd: _Round, marker: Marker) -> bool:
+        """远距离开关面向目标；发了一次镜头拖动返回 True，本轮不推摇杆。"""
+        if not self.cfg.use_camera_face or self.ports.camera_drag is None:
+            return False
+        marker_m = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) / PX_PER_M
+        if marker_m <= self.cfg.camera_face_min_m:
+            return False
+        label, _ambiguous = find_label(rd.last.obs.items, self._names)
+        if label is None:
+            return False
+        # 脚下区域不用屏幕向量；继续按小地图方位走，避免贴脸目标造成镜头猛转。
+        if math.hypot(label.x - self.cfg.feet_center[0], label.y - self.cfg.feet_center[1]) <= self.cfg.feet_zone_px:
+            return False
+        if abs(label.x - 960.0) <= CENTER_TOLERANCE_PX:
+            return False
+        dx = camera_dx_for_degrees(facing_error_deg(float(label.x)))
+        ok = bool(self.ports.camera_drag(dx))
+        self.log.append({
+            'pulse': self.pulses,
+            'kind': 'camera_face',
+            'h': None,
+            'h_est': None,
+            'b': None,
+            'phi': None,
+            'joy_x2': None,
+            'joy_y2': None,
+            'd_px': None,
+            'theta_move': None,
+            'status': 'sent' if ok else 'failed',
+            'note': f'camera_dx:{dx}',
+            'hold': 0.0,
+            'radius': 0.0,
+            'alpha': None,
+            'source': 'camera',
+        })
+        if not ok:
+            raise _Stop(NavStatus.INPUT_FAILED, 'camera_drag')
+        self._sleep(0.25)
+        return True
 
     def _navigate_step(self, rd: _Round) -> None:
         marker = rd.marker
@@ -454,13 +548,19 @@ class Navigator:
                 self._best_m = meters
             regressed = meters - self._best_m >= self.cfg.meters_regress
 
+        if self._camera_face_step(rd, marker):
+            return
         h, source = self._heading(rd)
-        b = target_bearing(marker, center=self.cfg.center)
+        b = self._goal_bearing(rd, marker)
         phi = joystick_phi(b, h)
         kind = 'retry' if self._retry else 'primary'
-        pulse = self._send(kind, h, b, phi, self.cfg.joy_radius, self.cfg.pulse_hold, source=source)
+        marker_m = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) / PX_PER_M
+        hold = self.cfg.short_hold if self.cfg.use_camera_face and marker_m <= self.cfg.camera_face_min_m else self.cfg.pulse_hold
+        pulse = self._send(kind, h, b, phi, self.cfg.joy_radius, hold, source=source)
 
         if pulse.state is MoveState.MOVED and pulse.theta is not None and pulse.d is not None:
+            if self.cfg.use_blocked_memory:
+                self._blocked.mark_moved(self._block_key, pulse.theta)
             progress = move_progress(pulse.d, pulse.theta, b)
             if regressed:
                 progress = -pulse.d
@@ -484,6 +584,8 @@ class Navigator:
             return
         self._emit(ReasonCode.PULSE_BLOCKED)
         self._retry = False
+        if self.cfg.use_blocked_memory:
+            self._blocked.mark_blocked(self._block_key, b)
         self._escape(rd, h, b, phi)
 
     def _fresh_heading_frames(self) -> tuple[Any, ...]:
@@ -542,11 +644,24 @@ class Navigator:
         del rd
         phi_base = phi
         escaped = False
-        for alpha in self.cfg.sweep_alphas:
-            sweep_phi = wrap180(phi_base + alpha)
-            sweep = self._send('sweep', h, b, sweep_phi, self.cfg.joy_radius, self.cfg.sweep_hold, alpha=alpha)
+        if self.cfg.use_blocked_memory:
+            sectors = self._blocked.order_sectors(self._block_key, b)
+            attempts = [(wrap180(sector - b), sector) for sector in sectors]
+        else:
+            attempts = [(alpha, None) for alpha in self.cfg.sweep_alphas]
+        for attempt_index, (alpha, sector) in enumerate(attempts):
+            if sector is None:
+                sweep_phi = wrap180(phi_base + alpha)
+            else:
+                sweep_phi = joystick_phi(float(sector), h)
+            sweep_hold = min(self.cfg.pulse_hold, self.cfg.sweep_hold + 0.1 * attempt_index) if self.cfg.use_blocked_memory else self.cfg.sweep_hold
+            sweep = self._send('sweep', h, b, sweep_phi, self.cfg.joy_radius, sweep_hold, alpha=alpha)
             if sweep.state is not MoveState.MOVED:
+                if self.cfg.use_blocked_memory:
+                    self._blocked.mark_blocked(self._block_key, float(sector if sector is not None else wrap180(b + alpha)))
                 continue
+            if self.cfg.use_blocked_memory and sweep.theta is not None:
+                self._blocked.mark_moved(self._block_key, sweep.theta)
             rd2 = self._measure_round(())
             if rd2.marker is None:
                 return

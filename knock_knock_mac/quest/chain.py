@@ -79,6 +79,9 @@ class QuestSettings:
     allow_imported: bool = False
     dry_run: bool = False
     perception_probe: bool = False
+    nav_route_dots: bool = False
+    nav_blocked_memory: bool = False
+    nav_camera_face: bool = False
 
 
 def parse_character_ids(value: Any) -> tuple[str, ...]:
@@ -113,6 +116,9 @@ def read_settings(config: Any) -> QuestSettings:
         allow_imported=bool(get('quest_allow_imported', False)),
         dry_run=bool(get('quest_dry_run', False)),
         perception_probe=bool(get('quest_perception_probe', False)),
+        nav_route_dots=bool(get('nav_route_dots', False)),
+        nav_blocked_memory=bool(get('nav_blocked_memory', False)),
+        nav_camera_face=bool(get('nav_camera_face', False)),
     )
 
 

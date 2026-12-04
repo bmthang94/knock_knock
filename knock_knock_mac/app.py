@@ -107,6 +107,7 @@ from .quest.profile_loader import ProfileInvalid, load_bundled_profiles
 from .quest.ports import QuestPorts
 from .quest.profiles import QuestProfile
 from .quest.progress import QuestProgressStore, quest_progress_path
+from .quest.navigator import NavConfig
 from .quest.runner import QuestConfig, confirm_contacts
 from .quest.runlog import QuestRunLog, RunResult, RunSummary, RunlogUnwritable, run_logged
 
@@ -1405,6 +1406,11 @@ class KnockKnockApp(ZApplication):
                 max_quests_per_run=settings.max_quests_per_run,
                 dry_run=settings.dry_run,
                 perception_probe=settings.perception_probe,
+                nav=NavConfig(
+                    use_route_dots=settings.nav_route_dots,
+                    use_blocked_memory=settings.nav_blocked_memory,
+                    use_camera_face=settings.nav_camera_face,
+                ),
             ),
             in_knock_knock=self._in_knock_knock,
         )

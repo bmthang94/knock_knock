@@ -193,3 +193,30 @@ class KnockKnockConfig(ApplicationConfig):
     @quest_perception_probe.setter
     def quest_perception_probe(self, new_value: bool) -> None:
         self.update('quest_perception_probe', bool(new_value))
+
+    @property
+    def nav_route_dots(self) -> bool:
+        """导航使用紫色路线点前瞻（只在配置文件里改，默认关）。"""
+        return bool(self.get('nav_route_dots', False))
+
+    @nav_route_dots.setter
+    def nav_route_dots(self, new_value: bool) -> None:
+        self.update('nav_route_dots', bool(new_value))
+
+    @property
+    def nav_blocked_memory(self) -> bool:
+        """导航使用被挡方向记忆（只在配置文件里改，默认关）。"""
+        return bool(self.get('nav_blocked_memory', False))
+
+    @nav_blocked_memory.setter
+    def nav_blocked_memory(self, new_value: bool) -> None:
+        self.update('nav_blocked_memory', bool(new_value))
+
+    @property
+    def nav_camera_face(self) -> bool:
+        """导航远距离先转镜头面向目标（只在配置文件里改，默认关）。"""
+        return bool(self.get('nav_camera_face', False))
+
+    @nav_camera_face.setter
+    def nav_camera_face(self, new_value: bool) -> None:
+        self.update('nav_camera_face', bool(new_value))

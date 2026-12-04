@@ -210,6 +210,7 @@ class QuestRunner:
             ocr=ports.ocr,
             click=ports.click,
             joystick=ports.joystick,
+            camera_drag=ports.camera_drag,
             sleep=self._sleep,
             is_stopped=ports.is_stopped,
             now=ports.now,

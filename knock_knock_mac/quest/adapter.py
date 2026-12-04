@@ -40,6 +40,18 @@ def make_quest_ports(
             sleep(wait)
         return ok
 
+    def camera_drag(dx: int) -> bool:
+        """镜头拖动端口；暂停/停止时 fail-closed。使用 controller.drag_to(duration=0.2)。"""
+        if is_stopped() or dx == 0 or not hasattr(controller, 'drag_to'):
+            return False
+        start = make_point(960, 459)
+        end = make_point(960 + int(dx), 459)
+        try:
+            controller.drag_to(end, start=start, duration=0.2)
+        except Exception:
+            return False
+        return True
+
     def joystick(x2: float, y2: float, move_time: float, hold_time: float) -> bool:
         """发摇杆前重新观察；不是同行大世界就不发输入。"""
         if is_stopped():
@@ -58,6 +70,7 @@ def make_quest_ports(
         ocr=ocr,
         click=click,
         joystick=joystick,
+        camera_drag=camera_drag,
         sleep=sleep,
         is_stopped=is_stopped,
         now=now,

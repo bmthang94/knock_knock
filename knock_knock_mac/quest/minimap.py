@@ -30,7 +30,20 @@ from typing import Any, Iterable, Literal
 import cv2
 import numpy as np
 
+
+class HudLayout(str, Enum):
+    """大世界 HUD 变体；普通界面的 minmap 比同行界面靠左约 66 px。"""
+
+    NORMAL = 'normal'
+    ACCOMPANY = 'accompany'
+    UNKNOWN = 'unknown'
+
+
 MINIMAP_RECT: tuple[int, int, int, int] = (1552, 153, 1762, 408)
+MINIMAP_RECTS: dict[HudLayout, tuple[int, int, int, int]] = {
+    HudLayout.NORMAL: (1486, 153, 1696, 408),
+    HudLayout.ACCOMPANY: (1552, 153, 1762, 408),
+}
 MINIMAP_SIZE = 201
 CENTER: tuple[float, float] = (100.0, 100.0)
 PLAYER_CENTER: tuple[float, float] = (113.1, 102.2)
@@ -72,9 +85,50 @@ def angle_delta(a: float, b: float) -> float:
     return (b - a + 180.0) % 360.0 - 180.0
 
 
-def crop_minimap(frame: Any) -> np.ndarray:
-    """从 1920×1080 BGR 画面裁出小地图并缩放为 201×201（BGR）。"""
-    x1, y1, x2, y2 = MINIMAP_RECT
+def _orange_centroid_near(frame: np.ndarray, expected: tuple[float, float]) -> tuple[float, float] | None:
+    """在期望点 25 px 搜索窗内求橙色玩家箭头质心；质心必须在 ±12 px 内。"""
+    ex, ey = expected
+    x1 = max(0, int(round(ex)) - 25)
+    y1 = max(0, int(round(ey)) - 25)
+    x2 = min(frame.shape[1], int(round(ex)) + 26)
+    y2 = min(frame.shape[0], int(round(ey)) + 26)
+    if x2 <= x1 or y2 <= y1:
+        return None
+    hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    mask = (hue >= 10) & (hue <= 32) & (sat >= 120) & (val >= 130)
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 5:
+        return None
+    cx = x1 + float(xs.mean())
+    cy = y1 + float(ys.mean())
+    if abs(cx - ex) <= 12.0 and abs(cy - ey) <= 12.0:
+        return cx, cy
+    return None
+
+
+def detect_hud_layout(frame: Any) -> HudLayout:
+    """按玩家箭头质心识别普通/同行 HUD；两者都命中或都不命中返回 UNKNOWN。"""
+    if frame is None or getattr(frame, 'ndim', 0) != 3 or frame.shape[0] < 320 or frame.shape[1] < 1700:
+        return HudLayout.UNKNOWN
+    normal = _orange_centroid_near(frame, (1603.0, 283.0))
+    accompany = _orange_centroid_near(frame, (1668.0, 284.0))
+    if normal is not None and accompany is None:
+        return HudLayout.NORMAL
+    if accompany is not None and normal is None:
+        return HudLayout.ACCOMPANY
+    return HudLayout.UNKNOWN
+
+
+def crop_minimap(frame: Any, layout: HudLayout | None = None) -> np.ndarray:
+    """从 1920×1080 BGR 画面裁出小地图并缩放为 201×201（BGR）。
+
+    layout 为 None 时自动识别；识别不出保持旧的 ACCOMPANY 行为，避免历史同行用例回退。
+    """
+    actual = detect_hud_layout(frame) if layout is None else layout
+    if actual is HudLayout.UNKNOWN:
+        actual = HudLayout.ACCOMPANY
+    x1, y1, x2, y2 = MINIMAP_RECTS[actual]
     if frame is None or getattr(frame, 'ndim', 0) != 3 or frame.shape[0] < y2 or frame.shape[1] < x2:
         raise ValueError('需要 1920×1080 的 BGR 画面')
     return resize_minimap(frame[y1:y2, x1:x2])
@@ -87,7 +141,7 @@ def resize_minimap(raw: np.ndarray) -> np.ndarray:
     return cv2.resize(raw, (MINIMAP_SIZE, MINIMAP_SIZE), interpolation=cv2.INTER_LINEAR)
 
 
-def as_minimap(image: Any) -> np.ndarray:
+def as_minimap(image: Any, layout: HudLayout | None = None) -> np.ndarray:
     """接受整屏画面、210×255 原始裁剪或 201×201 小地图，统一成 201×201 BGR。"""
     if image is None or getattr(image, 'ndim', 0) != 3:
         raise ValueError('需要 BGR 三通道图像')
@@ -95,7 +149,7 @@ def as_minimap(image: Any) -> np.ndarray:
     if (height, width) == (MINIMAP_SIZE, MINIMAP_SIZE):
         return image
     if height >= MINIMAP_RECT[3] and width >= MINIMAP_RECT[2]:
-        return crop_minimap(image)
+        return crop_minimap(image, layout=layout)
     return resize_minimap(image)
 
 

@@ -86,6 +86,17 @@ def _tile_from_label(item_text: str, x: int, y: int) -> PeriodTile | None:
             return PeriodTile(period, item_text, x, y, True)
     return None
 
+
+def period_from_location_text(text: str | None) -> str | None:
+    """从地点行方括号读取时段原文；没有方括号或不是四时段返回 None。"""
+    if not text:
+        return None
+    match = _BRACKET_RE.search(text)
+    if match is None:
+        return None
+    value = normalize(match.group(1))
+    return value if value in {normalize(period.value) for period in Period} else None
+
 def read_switch_screen(observation: QuestObservation) -> SwitchScreen | None:
     """识别时段选择界面；三个页签都在场才承认，当前时段只信地点行方括号。"""
     items = observation.items

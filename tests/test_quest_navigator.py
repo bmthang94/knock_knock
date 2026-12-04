@@ -335,3 +335,25 @@ def test_click_and_now_ports_are_never_called() -> None:
     assert result.status is NavStatus.FOCUSED
     ports.click.assert_not_called()
     ports.now.assert_not_called()
+
+
+def test_route_dots_flag_uses_lookahead_bearing() -> None:
+    """路线开关只改变目标方位来源；无图 SimWorld 用注入传感器。"""
+    from dataclasses import replace as dc_replace
+    from knock_knock_mac.quest.route import RouteDot
+
+    world = SimWorld(npc_x=80.0)
+    cx, cy = 113.1, 102.2
+    route = [RouteDot(cx + 10, cy, 40), RouteDot(cx + 25, cy, 40), RouteDot(cx + 40, cy, 40)]
+    sensors = dc_replace(world.sensors(), route=lambda frame: route)
+    result = run_world(world, NavConfig(use_route_dots=True), sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert any(row['kind'] == 'primary' and row['b'] is not None for row in result.log)
+
+
+def test_blocked_memory_flag_wall_side_step_still_focuses() -> None:
+    cfg = NavConfig(use_blocked_memory=True)
+    world = SimWorld(npc_x=100.0, walls=[Rect(40, -10, 55, 10)])
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert any(row['kind'] == 'sweep' for row in result.log)

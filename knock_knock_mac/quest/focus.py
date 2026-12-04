@@ -90,7 +90,7 @@ def find_label(ocr_items: Iterable[OcrItem], names: Sequence[str]) -> tuple[OcrI
     """在名牌区里找文字恰好等于 NPC 名的 OCR 项，返回 ``(item, ambiguous)``。
 
     没有 → ``(None, False)``；唯一 → ``(item, False)``；出现多个不同位置的项 → ``(None, True)``。
-    只含名字的更长文字（如任务追踪文字）不算。
+    名牌文字包含 NPC 名也算命中（例如带箭头/称呼的完整名牌）；任务追踪区不在 LABEL_RECT 内。
     """
     wanted = {normalize(name) for name in names if normalize(name)}
     left, top, right, bottom = LABEL_RECT
@@ -98,7 +98,8 @@ def find_label(ocr_items: Iterable[OcrItem], names: Sequence[str]) -> tuple[OcrI
     for item in ocr_items:
         if not (left <= item.x <= right and top <= item.y <= bottom):
             continue
-        if normalize(_strip_arrows(item.text)) not in wanted:
+        item_text = normalize(_strip_arrows(item.text))
+        if not any(name in item_text for name in wanted):
             continue
         if all(abs(item.x - o.x) > 6 or abs(item.y - o.y) > 6 for o in distinct):
             distinct.append(item)

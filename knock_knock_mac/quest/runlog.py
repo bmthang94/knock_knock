@@ -478,6 +478,7 @@ class QuestRunLog:
         """返回包了日志的端口；click/joystick ghi-trước，screenshot 负责 ack。"""
         inner_click = ports.click
         inner_joystick = ports.joystick
+        inner_camera_drag = ports.camera_drag
         inner_screenshot = ports.screenshot
         inner_ocr = ports.ocr
 
@@ -526,11 +527,24 @@ class QuestRunLog:
             self._write_safe('result', intent_id=intent_id, ok=ok, ack='port')
             return ok
 
+        def camera_drag(dx: int) -> bool:
+            if self.failed or inner_camera_drag is None:
+                return False
+            if not self._flush_pending('next_input'):
+                return False
+            intent_id = self._write_input('camera_drag', None, None, params=[dx])
+            if intent_id is None:
+                return False
+            ok = bool(inner_camera_drag(dx))
+            self._write_safe('result', intent_id=intent_id, ok=ok, ack='port')
+            return ok
+
         return QuestPorts(
             screenshot=screenshot if inner_screenshot is not None else None,
             ocr=ocr if inner_ocr is not None else None,
             click=click if inner_click is not None else None,
             joystick=joystick if inner_joystick is not None else None,
+            camera_drag=camera_drag if inner_camera_drag is not None else None,
             sleep=ports.sleep,
             is_stopped=ports.is_stopped,
             now=ports.now,
