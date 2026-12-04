@@ -1,0 +1,34 @@
+{
+ "ocr_texts": [
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "另一个是芭拉芭拉糖水铺，我试过这里的「新品龟苓膏特饮」一一第一口下去",
+   "x": 418,
+   "y": 819,
+   "width": 1085,
+   "height": 44
+  },
+  {
+   "text": "非常惊险刺激！就像被「凶心疯汉」在后脑壳上猛击一拳，然而细细品尝又有",
+   "x": 417,
+   "y": 868,
+   "width": 1086,
+   "height": 42
+  },
+  {
+   "text": "清甜的回味...",
+   "x": 418,
+   "y": 917,
+   "width": 200,
+   "height": 41
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg13_analyze.json"
+}

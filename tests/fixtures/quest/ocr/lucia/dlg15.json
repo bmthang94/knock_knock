@@ -1,0 +1,41 @@
+{
+ "ocr_texts": [
+  {
+   "text": "甲",
+   "x": 0,
+   "y": 129,
+   "width": 57,
+   "height": 98
+  },
+  {
+   "text": "咖啡的奇特口味会非常新颖",
+   "x": 1431,
+   "y": 546,
+   "width": 298,
+   "height": 34
+  },
+  {
+   "text": "糖水的搭配组合会更多样",
+   "x": 1431,
+   "y": 645,
+   "width": 274,
+   "height": 31
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "阿铃觉得，今天尝试哪家比较合适？",
+   "x": 698,
+   "y": 868,
+   "width": 512,
+   "height": 43
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg15_analyze.json"
+}

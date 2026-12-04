@@ -1,0 +1,72 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 75,
+   "y": 29,
+   "width": 65,
+   "height": 26
+  },
+  {
+   "text": "NE",
+   "x": 114,
+   "y": 67,
+   "width": 63,
+   "height": 50
+  },
+  {
+   "text": "邀约同行",
+   "x": 236,
+   "y": 62,
+   "width": 114,
+   "height": 35
+  },
+  {
+   "text": "つ",
+   "x": 380,
+   "y": 73,
+   "width": 33,
+   "height": 37
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "和卢西娅在澄辉坪雕塑处见面",
+   "x": 119,
+   "y": 170,
+   "width": 284,
+   "height": 33
+  },
+  {
+   "text": "22.6m",
+   "x": 1398,
+   "y": 530,
+   "width": 73,
+   "height": 32
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8051
+    }
+   ]
+  }
+ ],
+ "source": "evidence_lucia/lp3_chính_pre_analyze.json"
+}

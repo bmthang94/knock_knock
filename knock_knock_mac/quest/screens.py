@@ -1,0 +1,176 @@
+"""同伴任务画面分类：只根据观察证据分类；证据冲突时 UNKNOWN。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from ..trust.decisions import OcrItem
+from ..trust.textnorm import contains, normalize
+from .observer import QuestObservation
+
+
+class QuestScreen(str, Enum):
+    """同伴任务能区分的画面身份。"""
+
+    CONTACT_LIST = 'contact_list'
+    CARD = 'card'
+    INVITE_CONFIRM = 'invite_confirm'
+    LOADING = 'loading'
+    WORLD_PLAIN = 'world_plain'
+    WORLD_COMPANION = 'world_companion'
+    WORLD_FREE = 'world_free'
+    DIALOGUE = 'dialogue'
+    CHOICE = 'choice'
+    INTERTITLE = 'intertitle'
+    EXIT_PANEL = 'exit_panel'
+    EXIT_CONFIRM = 'exit_confirm'
+    UNKNOWN = 'unknown'
+
+
+@dataclass(frozen=True)
+class ScreenOverlays:
+    """不改变画面身份的覆盖层证据。"""
+
+    trust_toast_kind: str | None = None
+
+    def trust_toast(self, kind: str | None = None) -> bool:
+        """查询 Trust toast 覆盖层；kind 为空时只问是否存在。"""
+        if kind is None:
+            return self.trust_toast_kind is not None
+        return self.trust_toast_kind == kind
+
+
+def _joined(items: tuple[OcrItem, ...]) -> str:
+    return ''.join(normalize(item.text) for item in items)
+
+
+def _row_band(y: int) -> bool:
+    return abs(y - 555) <= 25 or abs(y - 650) <= 25
+
+
+def _options_on_row(items: tuple[OcrItem, ...], row_y: int) -> tuple[OcrItem, ...]:
+    return tuple(
+        item for item in items
+        if 1420 <= item.x <= 1840 and abs(item.y - row_y) <= 21
+    )
+
+
+def choice_rows_valid(observation: QuestObservation) -> bool:
+    """每一行模板都必须落在规定行高，并且恰好对应一条选项 OCR。"""
+    rows = tuple(row for row in observation.option_icon_rows if _row_band(row))
+    if not rows or len(rows) != len(observation.option_icon_rows):
+        return False
+    return all(len(_options_on_row(observation.items, row)) == 1 for row in rows)
+
+
+def choice_options(observation: QuestObservation) -> tuple[OcrItem, ...]:
+    """提取有效选项文字；行外文字（店招、HUD、对话）全部忽略。"""
+    if not choice_rows_valid(observation):
+        return ()
+    result: list[OcrItem] = []
+    for row in sorted(observation.option_icon_rows):
+        result.extend(_options_on_row(observation.items, row))
+    return tuple(result)
+
+
+def _toast_kind(text: str | None) -> str | None:
+    if text is None:
+        return None
+    if contains(text, '信赖度大幅提升'):
+        return 'greatly_increased'
+    if contains(text, '信赖度提升'):
+        return 'increased'
+    return None
+
+
+def _has_right_anchor(items: tuple[OcrItem, ...], anchor: str) -> bool:
+    return any(item.x >= 1000 and contains(item.text, anchor) for item in items)
+
+
+def _is_bottom_dialogue_text(item: OcrItem) -> bool:
+    return 830 <= item.y <= 930 and 250 <= item.x <= 1500
+
+
+def _is_intertitle_text(item: OcrItem) -> bool:
+    return 430 <= item.y <= 650 and 300 <= item.x <= 1500
+
+
+def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays]:
+    """分类一帧。toast 是覆盖层，不参与互斥画面判断。"""
+    items = observation.items
+    joined = _joined(items)
+    overlays = ScreenOverlays(trust_toast_kind=_toast_kind(observation.toast_text))
+
+    contact_header = any('knockknock' in normalize(item.text) for item in items)
+    card_anchors = (
+        _has_right_anchor(items, '赴约对象')
+        and _has_right_anchor(items, '开始邀约同行')
+    )
+    contact_list = contact_header
+    card = contact_header and card_anchors
+    invite_confirm = '发出邀约同行' in joined or ('是否向' in joined and '邀约同行' in joined)
+    exit_confirm = '是否结束与' in joined and '同行邀约' in joined
+    exit_panel = any(
+        contains(item.text, '退出同行')
+        or contains(item.text, '代理人是否跟随')
+        or 'accompanylog' in normalize(item.text)
+        for item in items
+    )
+    loading = 'nowloading' in joined or 'bangboonet' in joined
+
+    has_choice_rows = bool(observation.option_icon_rows)
+    valid_choice = has_choice_rows and choice_rows_valid(observation)
+    intertitle = (
+        observation.continue_arrow is not None
+        and any(_is_intertitle_text(item) for item in items)
+        and not any(_is_bottom_dialogue_text(item) for item in items)
+    )
+    dialogue = (
+        observation.continue_arrow is not None
+        and not valid_choice
+        and not intertitle
+        and (
+            any(_is_bottom_dialogue_text(item) for item in items)
+            or (observation.continue_arrow[0] >= 1450 and observation.continue_arrow[1] >= 900)
+        )
+    )
+
+    contactish = contact_list or card_anchors
+    dialogish = valid_choice or intertitle or dialogue
+    if loading and (contactish or dialogish or invite_confirm or exit_confirm or exit_panel):
+        return QuestScreen.UNKNOWN, overlays
+    if contactish and (dialogish or exit_panel):
+        return QuestScreen.UNKNOWN, overlays
+    if exit_panel and dialogish:
+        return QuestScreen.UNKNOWN, overlays
+    if has_choice_rows and not valid_choice and not loading:
+        return QuestScreen.UNKNOWN, overlays
+    if card_anchors and not contact_header and not (invite_confirm or loading):
+        return QuestScreen.UNKNOWN, overlays
+
+    if loading:
+        return QuestScreen.LOADING, overlays
+    if exit_confirm:
+        return QuestScreen.EXIT_CONFIRM, overlays
+    if invite_confirm:
+        return QuestScreen.INVITE_CONFIRM, overlays
+    if exit_panel:
+        return QuestScreen.EXIT_PANEL, overlays
+    if card:
+        return QuestScreen.CARD, overlays
+    if contact_list:
+        return QuestScreen.CONTACT_LIST, overlays
+    if valid_choice:
+        return QuestScreen.CHOICE, overlays
+    if intertitle:
+        return QuestScreen.INTERTITLE, overlays
+    if dialogue:
+        return QuestScreen.DIALOGUE, overlays
+
+    if observation.hud_accompany:
+        if observation.tracker_text is not None and contains(observation.tracker_text, '自由同行'):
+            return QuestScreen.WORLD_FREE, overlays
+        return QuestScreen.WORLD_COMPANION, overlays
+    if observation.tracker_text is not None or items:
+        return QuestScreen.WORLD_PLAIN, overlays
+    return QuestScreen.UNKNOWN, overlays

@@ -1,0 +1,44 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 82,
+   "height": 37
+  },
+  {
+   "text": "这是对下次约会的预订哦！",
+   "x": 765,
+   "y": 871,
+   "width": 368,
+   "height": 37
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9999
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg37_analyze.json"
+}

@@ -1,0 +1,663 @@
+"""同伴任务导航状态机：只经五个输入/观察端口驱动游戏，不靠墙钟计时。
+
+``max_seconds`` 比较的是虚拟时钟：所有 ``sleep`` 秒数加上每次摇杆的
+``move_time + hold_time``。测试里的假 ``sleep`` 不会真实等待。
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+from .errors import ReasonCode
+from .focus import FocusState, can_click_interact, label_has_arrows, offscreen_indicator
+from .geometry import (
+    drag_target,
+    expected_theta,
+    heading_from_move,
+    joystick_phi,
+    move_progress,
+    wrap180,
+)
+from .minimap import (
+    PLAYER_CENTER,
+    Marker,
+    find_marker,
+    heading_median,
+    marker_stable,
+    target_bearing,
+)
+from .observer import QuestObservation, build_observation
+from .ports import QuestPorts
+from .profiles import QuestProfile
+from .screens import QuestScreen, classify
+from .shift import MoveState, Shift, agree, classify_move, measure, theta_move
+
+
+class NavStatus(str, Enum):
+    """导航结束状态。"""
+
+    FOCUSED = 'focused'
+    TIMEOUT_NAV = 'timeout_nav'
+    USER_STOP = 'user_stop'
+    UNSAFE_SCREEN = 'unsafe_screen'
+    LOST_TARGET = 'lost_target'
+    FOCUS_EXHAUSTED = 'focus_exhausted'
+    LEVEL_MISMATCH = 'level_mismatch'
+    BLOCKED = 'blocked'
+    NO_NET_PROGRESS = 'no_net_progress'
+    HEADING_UNREADABLE = 'heading_unreadable'
+    INPUT_FAILED = 'input_failed'
+
+
+STATUS_REASON: dict[NavStatus, ReasonCode | None] = {
+    NavStatus.FOCUSED: None,
+    NavStatus.TIMEOUT_NAV: ReasonCode.TIMEOUT_NAV,
+    NavStatus.USER_STOP: ReasonCode.USER_STOP,
+    NavStatus.UNSAFE_SCREEN: ReasonCode.UNSAFE_SCREEN,
+    NavStatus.LOST_TARGET: ReasonCode.LOST_TARGET,
+    NavStatus.FOCUS_EXHAUSTED: ReasonCode.FOCUS_EXHAUSTED,
+    NavStatus.LEVEL_MISMATCH: ReasonCode.LEVEL_MISMATCH,
+    NavStatus.BLOCKED: ReasonCode.BLOCKED,
+    NavStatus.NO_NET_PROGRESS: ReasonCode.NO_NET_PROGRESS,
+    NavStatus.HEADING_UNREADABLE: ReasonCode.HEADING_UNREADABLE,
+    NavStatus.INPUT_FAILED: ReasonCode.INPUT_FAILED,
+}
+
+
+@dataclass(frozen=True)
+class NavConfig:
+    """导航参数；默认值来自 Phase 1/3 实测。"""
+
+    joy_center: tuple[float, float] = (381.0, 779.0)
+    joy_radius: float = 80.0
+    pulse_move: float = 0.1
+    pulse_hold: float = 0.9
+    settle: float = 0.8
+    short_hold: float = 0.25
+    nudge_radius: float = 5.0
+    moved_px: float = 3.0
+    max_pulses: int = 80
+    max_seconds: float = 1500.0
+    max_no_progress: int = 8
+    meters_regress: float = 5.0
+    sweep_hold: float = 0.5
+    sweep_alphas: tuple[float, ...] = (90.0, -90.0, 45.0, -45.0, 135.0, -135.0, 180.0)
+    focus_nudges: tuple[float, ...] = (0.0, 45.0, -45.0, 90.0, -90.0, 180.0)
+    max_focus_pulses: int = 14
+    close_marker_px: float = 14.0
+    center: tuple[float, float] = PLAYER_CENTER
+    heading_frames: int = 3
+    heading_interval: float = 0.15
+    heading_retries: int = 2
+    heading_wait: float = 0.3
+    max_heading_probes: int = 3
+    progress_min: float = 1.5
+    no_net_window: int = 12
+    no_net_drop: float = 5.0
+    escape_forward: int = 3
+    escape_min_d: float = 3.0
+    h_est_min_d: float = 10.0
+    h_est_dev: float = 40.0
+    lost_rounds: int = 3
+    lost_wait: float = 0.5
+    npc_wait_s: float = 10.0
+    max_npc_waits: int = 3
+    label_zone_px: float = 30.0
+    level_min_m: float = 3.0
+    max_unstable: int = 3
+    ambiguous_wait: float = 0.3
+    max_rounds: int = 400
+    absolute_camera_dirs: tuple[float, ...] = (0.0, 90.0, 180.0, -90.0)
+
+
+@dataclass(frozen=True)
+class NavResult:
+    """一次导航的状态、脉冲数、逐脉冲日志、虚拟耗时和内部信号。"""
+
+    status: NavStatus
+    pulses: int
+    log: tuple[dict[str, Any], ...]
+    elapsed: float
+    reason: ReasonCode | None
+    signals: tuple[ReasonCode, ...]
+    focus_table: tuple[dict[str, Any], ...]
+    note: str = ''
+
+
+@dataclass(frozen=True)
+class NavSensors:
+    """可替换的观察/测量函数；None 表示使用真实实现。"""
+
+    observe: Callable[[Any], QuestObservation] | None = None
+    heading: Callable[[Sequence[Any]], tuple[float, float] | None] | None = None
+    marker: Callable[[Any], Marker | None] | None = None
+    shift: Callable[[Any, Any], Shift] | None = None
+    focus: Callable[[Any, Sequence[Any], Sequence[str]], FocusState] | None = None
+    can_click: Callable[[Any, Sequence[FocusState]], bool] | None = None
+    offscreen: Callable[[Any, Sequence[Any]], tuple[bool, float | None]] | None = None
+
+
+@dataclass(frozen=True)
+class _Look:
+    frame: Any
+    obs: QuestObservation
+    screen: QuestScreen
+
+
+@dataclass(frozen=True)
+class _Round:
+    looks: tuple[_Look, ...]
+    h_fan: tuple[float, float] | None
+    marker: Marker | None
+    marker_unstable: bool
+    states: tuple[FocusState, ...]
+    label_present: bool
+    offscreen: tuple[bool, float | None]
+
+    @property
+    def last(self) -> _Look:
+        return self.looks[-1]
+
+
+@dataclass(frozen=True)
+class _Pulse:
+    state: MoveState | None
+    shift: Shift | None
+    d: float | None
+    theta: float | None
+    post_frame: Any
+
+
+class _Stop(Exception):
+    """内部停止异常，携带最终状态和说明。"""
+
+    def __init__(self, status: NavStatus, note: str = '') -> None:
+        super().__init__(status.value)
+        self.status = status
+        self.note = note
+
+
+class Navigator:
+    """同伴任务导航器。只调用 joystick/screenshot/ocr/sleep/is_stopped 五个端口。"""
+
+    def __init__(self, ports: QuestPorts, config: NavConfig | None = None, sensors: NavSensors | None = None) -> None:
+        missing = [
+            name for name in ('joystick', 'screenshot', 'ocr', 'sleep', 'is_stopped')
+            if getattr(ports, name) is None
+        ]
+        if missing:
+            raise ValueError(f'缺少导航端口: {", ".join(missing)}')
+        self.ports = ports
+        self.cfg = config or NavConfig()
+        injected = sensors or NavSensors()
+        self.sensors = NavSensors(
+            observe=injected.observe or (lambda frame: build_observation(frame, self.ports.ocr(frame, None))),
+            heading=injected.heading or (lambda frames: heading_median(frames, center=self.cfg.center)),
+            marker=injected.marker or find_marker,
+            shift=injected.shift or measure,
+            focus=injected.focus or label_has_arrows,
+            can_click=injected.can_click or can_click_interact,
+            offscreen=injected.offscreen or offscreen_indicator,
+        )
+        self._reset()
+
+    def _reset(self) -> None:
+        self.pulses = 0
+        self.elapsed = 0.0
+        self.log: list[dict[str, Any]] = []
+        self.signals: list[ReasonCode] = []
+        self.focus_table: list[dict[str, Any]] = []
+        self._retry = False
+        self._h_est_next: float | None = None
+        self._last_h: float | None = None
+        self._lost = 0
+        self._npc_waits = 0
+        self._unstable = 0
+        self._no_progress = 0
+        self._focus_n = 0
+        self._inside_track: list[float | None] = []
+        self._best_m: float | None = None
+        self._pending_note = ''
+
+    def navigate(self, profile: QuestProfile) -> NavResult:
+        """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
+        self._reset()
+        names = profile.contact_name_texts
+        status = NavStatus.TIMEOUT_NAV
+        note = 'max_rounds'
+        try:
+            for _ in range(self.cfg.max_rounds):
+                rd = self._measure_round(names)
+                states = rd.states
+                arrows = len(states) >= 2 and tuple(states[-2:]) == (FocusState.ARROWS, FocusState.ARROWS)
+                if arrows and self.sensors.can_click(rd.last.frame, states[-2:]):
+                    raise _Stop(NavStatus.FOCUSED)
+                effective_last = states[-1]
+                if arrows:
+                    self._pending_note = 'interact_missing'
+                    effective_last = FocusState.PLAIN
+
+                if rd.marker is None:
+                    if rd.marker_unstable and self._unstable < self.cfg.max_unstable:
+                        self._unstable += 1
+                        continue
+                    self._unstable = 0
+                    npc_seen = rd.label_present or rd.offscreen[0]
+                    if npc_seen:
+                        self._npc_waits += 1
+                        if self._npc_waits > self.cfg.max_npc_waits:
+                            raise _Stop(NavStatus.LOST_TARGET, 'marker_absent_npc_seen')
+                        self._emit(ReasonCode.WAIT_NPC_SCRIPTED)
+                        self._wait(self.cfg.npc_wait_s)
+                        continue
+                    self._lost += 1
+                    if self._lost >= self.cfg.lost_rounds:
+                        raise _Stop(NavStatus.LOST_TARGET, 'marker_absent')
+                    self._sleep(self.cfg.lost_wait)
+                    continue
+
+                self._lost = 0
+                self._npc_waits = 0
+                self._unstable = 0
+                marker = rd.marker
+                dist = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
+                close = marker.kind == 'inside' and dist < self.cfg.close_marker_px
+                zone = close or (rd.label_present and marker.kind == 'inside' and dist < self.cfg.label_zone_px)
+                if zone:
+                    self._retry = False
+                    self._focus_step(rd, names, effective_last)
+                else:
+                    self._navigate_step(rd)
+        except _Stop as stop:
+            status = stop.status
+            note = stop.note
+        return NavResult(
+            status=status,
+            pulses=self.pulses,
+            log=tuple(self.log),
+            elapsed=self.elapsed,
+            reason=STATUS_REASON[status],
+            signals=tuple(self.signals),
+            focus_table=tuple(self.focus_table),
+            note=note,
+        )
+
+    def _emit(self, reason: ReasonCode) -> None:
+        self.signals.append(reason)
+
+    def _guard(self, limits: bool) -> None:
+        if self.ports.is_stopped():
+            raise _Stop(NavStatus.USER_STOP)
+        if limits and (self.pulses >= self.cfg.max_pulses or self.elapsed >= self.cfg.max_seconds):
+            raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
+
+    def _look(self) -> _Look:
+        self._guard(False)
+        frame = self.ports.screenshot()
+        if frame is None:
+            raise _Stop(NavStatus.UNSAFE_SCREEN, 'no_frame')
+        obs = self.sensors.observe(frame)
+        screen, _ = classify(obs)
+        if screen is not QuestScreen.WORLD_COMPANION:
+            raise _Stop(NavStatus.UNSAFE_SCREEN, screen.value)
+        return _Look(frame, obs, screen)
+
+    def _sleep(self, seconds: float) -> None:
+        self._guard(False)
+        if self.elapsed + seconds > self.cfg.max_seconds:
+            raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
+        self.ports.sleep(seconds)
+        self.elapsed += seconds
+
+    def _wait(self, seconds: float) -> None:
+        remaining = float(seconds)
+        for _ in range(math.ceil(max(remaining, 0.0))):
+            step = min(1.0, remaining)
+            if step <= 0.0:
+                break
+            self._sleep(step)
+            remaining -= step
+
+    def _send(
+        self,
+        kind: str,
+        h: float,
+        b: float | None,
+        phi: float,
+        radius: float,
+        hold: float,
+        alpha: float | None = None,
+        source: str = '',
+    ) -> _Pulse:
+        """发送一次摇杆脉冲并测量位移；focus 类脉冲只发送不测量。"""
+        self._guard(True)
+        pre = self._look()
+        x2, y2 = drag_target(self.cfg.joy_center, phi, radius)
+        if self.elapsed + self.cfg.pulse_move + hold + self.cfg.settle > self.cfg.max_seconds:
+            raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
+        if not self.ports.joystick(x2, y2, self.cfg.pulse_move, hold):
+            raise _Stop(NavStatus.INPUT_FAILED, kind)
+        self.pulses += 1
+        self.elapsed += self.cfg.pulse_move + hold
+        self._sleep(self.cfg.settle)
+        post = self.ports.screenshot()
+
+        state: MoveState | None = None
+        shift: Shift | None = None
+        distance: float | None = None
+        theta: float | None = None
+        note = ''
+        if kind not in ('focus_a', 'focus_b'):
+            shift = self.sensors.shift(pre.frame, post)
+            state = classify_move(shift)
+            if state is MoveState.AMBIGUOUS:
+                self._emit(ReasonCode.SHIFT_AMBIGUOUS)
+                self._sleep(self.cfg.ambiguous_wait)
+                post2 = self.ports.screenshot()
+                shift2 = self.sensors.shift(pre.frame, post2)
+                if classify_move(shift2) is not MoveState.AMBIGUOUS:
+                    shift = shift2
+                    state = classify_move(shift2)
+                    post = post2
+                else:
+                    state = MoveState.STILL
+                    note = 'ambiguous_twice'
+            distance = math.hypot(shift.dx, shift.dy)
+            theta = theta_move(shift)
+        else:
+            note = 'focus_no_measure'
+        if self._pending_note:
+            note = f'{note};{self._pending_note}' if note else self._pending_note
+            self._pending_note = ''
+
+        h_est = heading_from_move(theta, phi) if state is MoveState.MOVED and theta is not None else None
+        self.log.append({
+            'pulse': self.pulses,
+            'kind': kind,
+            'h': h,
+            'h_est': h_est,
+            'b': b,
+            'phi': phi,
+            'joy_x2': x2,
+            'joy_y2': y2,
+            'd_px': distance,
+            'theta_move': theta,
+            'status': state.value if state is not None else 'sent',
+            'note': note,
+            'hold': hold,
+            'radius': radius,
+            'alpha': alpha,
+            'source': source,
+        })
+        return _Pulse(state, shift, distance, theta, post)
+
+    def _measure_round(self, names: Sequence[str]) -> _Round:
+        looks: list[_Look] = []
+        markers: list[Marker | None] = []
+        states: list[FocusState] = []
+        for index in range(self.cfg.heading_frames):
+            if index:
+                self._sleep(self.cfg.heading_interval)
+            look = self._look()
+            looks.append(look)
+            markers.append(self.sensors.marker(look.frame))
+            states.append(self.sensors.focus(look.frame, look.obs.items, names))
+        frames = tuple(look.frame for look in looks)
+        h_fan = self.sensors.heading(frames)
+        last_marker = markers[-1]
+        unstable = False
+        if len(markers) >= 2 and markers[-1] is not None and markers[-2] is not None and marker_stable(markers[-2], markers[-1]):
+            marker = last_marker
+        elif last_marker is not None:
+            marker = None
+            unstable = True
+        else:
+            marker = None
+        last = looks[-1]
+        return _Round(
+            looks=tuple(looks),
+            h_fan=h_fan,
+            marker=marker,
+            marker_unstable=unstable,
+            states=tuple(states),
+            label_present=states[-1] is not FocusState.ABSENT,
+            offscreen=self.sensors.offscreen(last.frame, last.obs.items),
+        )
+
+    def _count_progress(self, kind: str, progress: float) -> None:
+        if progress >= self.cfg.progress_min:
+            self._no_progress = 0
+        elif kind in ('primary', 'retry', 'forward', 'escape'):
+            self._no_progress += 1
+        if self._no_progress >= self.cfg.max_no_progress:
+            raise _Stop(NavStatus.NO_NET_PROGRESS, 'consecutive_no_progress')
+
+    def _navigate_step(self, rd: _Round) -> None:
+        marker = rd.marker
+        assert marker is not None
+        dist = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
+        self._inside_track.append(dist if marker.kind == 'inside' else None)
+        edge = self.cfg.no_net_window + 1
+        if len(self._inside_track) >= edge:
+            before = self._inside_track[-edge]
+            after = self._inside_track[-1]
+            if before is not None and after is not None and before - after < self.cfg.no_net_drop:
+                raise _Stop(NavStatus.NO_NET_PROGRESS, 'marker_distance_not_dropping')
+
+        visible, meters = rd.offscreen
+        regressed = False
+        if visible and meters is not None:
+            if self._best_m is None or meters < self._best_m:
+                self._best_m = meters
+            regressed = meters - self._best_m >= self.cfg.meters_regress
+
+        h, source = self._heading(rd)
+        b = target_bearing(marker, center=self.cfg.center)
+        phi = joystick_phi(b, h)
+        kind = 'retry' if self._retry else 'primary'
+        pulse = self._send(kind, h, b, phi, self.cfg.joy_radius, self.cfg.pulse_hold, source=source)
+
+        if pulse.state is MoveState.MOVED and pulse.theta is not None and pulse.d is not None:
+            progress = move_progress(pulse.d, pulse.theta, b)
+            if regressed:
+                progress = -pulse.d
+            self._count_progress(kind, progress)
+            self._retry = False
+            if (
+                kind in ('primary', 'retry')
+                and pulse.shift is not None
+                and pulse.d >= self.cfg.h_est_min_d
+                and agree(pulse.shift)
+                and abs(wrap180(pulse.theta - expected_theta(h, phi))) > self.cfg.h_est_dev
+            ):
+                self._h_est_next = heading_from_move(pulse.theta, phi)
+            self._last_h = h if self._h_est_next is None else self._h_est_next
+            return
+
+        self._count_progress(kind, 0.0)
+        if kind == 'primary':
+            self._emit(ReasonCode.PULSE_NOT_MOVED)
+            self._retry = True
+            return
+        self._emit(ReasonCode.PULSE_BLOCKED)
+        self._retry = False
+        self._escape(rd, h, b, phi)
+
+    def _fresh_heading_frames(self) -> tuple[Any, ...]:
+        frames: list[Any] = []
+        for index in range(self.cfg.heading_frames):
+            if index:
+                self._sleep(self.cfg.heading_interval)
+            frames.append(self._look().frame)
+        return tuple(frames)
+
+    def _heading(self, rd: _Round) -> tuple[float, str]:
+        if self._h_est_next is not None:
+            h = self._h_est_next
+            self._h_est_next = None
+            self._last_h = h
+            return h, 'est'
+
+        reading = rd.h_fan
+        for attempt in range(1 + self.cfg.heading_retries):
+            if attempt:
+                reading = self.sensors.heading(self._fresh_heading_frames())
+            if reading is not None:
+                h = reading[0]
+                self._last_h = h
+                return h, 'fan'
+            self._emit(ReasonCode.WAIT_HEADING)
+            self._sleep(self.cfg.heading_wait)
+
+        for _ in range(self.cfg.max_heading_probes):
+            h_guess = self._last_h if self._last_h is not None else 0.0
+            b = target_bearing(rd.marker, center=self.cfg.center) if rd.marker is not None else h_guess
+            phi = joystick_phi(b, h_guess)
+            pulse = self._send('probe', h_guess, b, phi, self.cfg.joy_radius, self.cfg.short_hold, source='probe')
+            if (
+                pulse.state is MoveState.MOVED
+                and pulse.shift is not None
+                and agree(pulse.shift)
+                and pulse.d is not None
+                and pulse.d >= self.cfg.moved_px
+                and pulse.theta is not None
+            ):
+                h = heading_from_move(pulse.theta, phi)
+                self._last_h = h
+                return h, 'probe'
+            reading = self.sensors.heading(self._fresh_heading_frames())
+            if reading is not None:
+                h = reading[0]
+                self._last_h = h
+                return h, 'fan'
+            self._emit(ReasonCode.WAIT_HEADING)
+            self._sleep(self.cfg.heading_wait)
+        raise _Stop(NavStatus.HEADING_UNREADABLE, 'probe_exhausted')
+
+    def _escape(self, rd: _Round, h: float, b: float, phi: float) -> None:
+        """pulse_blocked 后的扫角、前进、续行与后退流程。"""
+        del rd
+        phi_base = phi
+        escaped = False
+        for alpha in self.cfg.sweep_alphas:
+            sweep_phi = wrap180(phi_base + alpha)
+            sweep = self._send('sweep', h, b, sweep_phi, self.cfg.joy_radius, self.cfg.sweep_hold, alpha=alpha)
+            if sweep.state is not MoveState.MOVED:
+                continue
+            rd2 = self._measure_round(())
+            if rd2.marker is None:
+                return
+            h2, source2 = self._heading(rd2)
+            b2 = target_bearing(rd2.marker, center=self.cfg.center)
+            phi2 = joystick_phi(b2, h2)
+            forward = self._send('forward', h2, b2, phi2, self.cfg.joy_radius, self.cfg.pulse_hold, source=source2)
+            progress = 0.0
+            if forward.state is MoveState.MOVED and forward.d is not None and forward.theta is not None:
+                progress = move_progress(forward.d, forward.theta, b2)
+            self._count_progress('forward', progress)
+            if forward.state is not MoveState.MOVED:
+                phi_base = phi2
+                continue
+            for _ in range(self.cfg.escape_forward):
+                extra = self._send('escape', h2, b2, phi2, self.cfg.joy_radius, self.cfg.pulse_hold, source='escape')
+                extra_progress = 0.0
+                if extra.state is MoveState.MOVED and extra.d is not None and extra.theta is not None:
+                    extra_progress = move_progress(extra.d, extra.theta, b2)
+                self._count_progress('escape', extra_progress)
+                if extra.d is None or extra.d < self.cfg.escape_min_d:
+                    break
+                marker = self.sensors.marker(extra.post_frame)
+                if marker is None:
+                    break
+                dist = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
+                if marker.kind == 'inside' and dist < 2 * self.cfg.close_marker_px:
+                    break
+            escaped = True
+            return
+        if escaped:
+            return
+
+        back_phi = wrap180(phi_base + 180.0)
+        for _ in range(2):
+            self._send('back', h, b, back_phi, self.cfg.joy_radius, self.cfg.pulse_hold, alpha=180.0)
+        rd3 = self._measure_round(())
+        if rd3.marker is None:
+            return
+        h3, source3 = self._heading(rd3)
+        b3 = target_bearing(rd3.marker, center=self.cfg.center)
+        phi3 = joystick_phi(b3, h3)
+        final = self._send('forward', h3, b3, phi3, self.cfg.joy_radius, self.cfg.pulse_hold, source=source3)
+        progress = 0.0
+        if final.state is MoveState.MOVED and final.d is not None and final.theta is not None:
+            progress = move_progress(final.d, final.theta, b3)
+        self._count_progress('forward', progress)
+        if final.state is not MoveState.MOVED:
+            raise _Stop(NavStatus.BLOCKED, 'sealed')
+
+    def _focus_step(self, rd: _Round, names: Sequence[str], effective_last: FocusState | None = None) -> None:
+        """近距离取景：先试相对 NPC 的视角，再试绝对相机方向。"""
+        del names
+        state = effective_last if effective_last is not None else rd.states[-1]
+        if self.focus_table and not self.focus_table[-1].get('after'):
+            self.focus_table[-1]['after'] = state.value
+
+        family_a = len(self.cfg.focus_nudges)
+        family_b = len(self.cfg.absolute_camera_dirs)
+        total = min(family_a + family_b, self.cfg.max_focus_pulses)
+        if self._focus_n >= total:
+            if (
+                state is FocusState.ABSENT
+                and rd.offscreen[0]
+                and rd.offscreen[1] is not None
+                and rd.offscreen[1] > self.cfg.level_min_m
+            ):
+                raise _Stop(NavStatus.LEVEL_MISMATCH, 'offscreen_level')
+            tried = ','.join(str(item.get('alpha_or_dir')) for item in self.focus_table)
+            raise _Stop(NavStatus.FOCUS_EXHAUSTED, f'tried:{tried}')
+
+        if state is FocusState.PLAIN:
+            self._emit(ReasonCode.FOCUS_PLAIN)
+        note = ''
+        if state is FocusState.AMBIGUOUS:
+            note = 'focus_ambiguous'
+
+        index = self._focus_n
+        if index < family_a:
+            family = 'A'
+            alpha = self.cfg.focus_nudges[index]
+            h, source = self._heading(rd)
+            marker = rd.marker
+            if marker is None:
+                return
+            b = target_bearing(marker, center=self.cfg.center)
+            phi = wrap180(joystick_phi(b, h) + alpha)
+            radius = self.cfg.joy_radius
+            alpha_or_dir: float = alpha
+            kind = 'focus_a'
+        else:
+            family = 'B'
+            direction = self.cfg.absolute_camera_dirs[index - family_a]
+            h = self._last_h if self._last_h is not None else 0.0
+            marker = rd.marker
+            b = target_bearing(marker, center=self.cfg.center) if marker is not None else None
+            phi = direction
+            radius = self.cfg.nudge_radius
+            alpha_or_dir = direction
+            kind = 'focus_b'
+            source = 'absolute'
+        entry: dict[str, Any] = {
+            'family': family,
+            'alpha_or_dir': alpha_or_dir,
+            'phi': phi,
+            'radius': radius,
+            'after': '',
+        }
+        if note:
+            entry['note'] = note
+        self.focus_table.append(entry)
+        self._send(kind, h, b, phi, radius, self.cfg.short_hold, alpha=alpha_or_dir, source=source)
+        self._focus_n += 1
+

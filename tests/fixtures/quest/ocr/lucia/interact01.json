@@ -1,0 +1,34 @@
+{
+ "ocr_texts": [
+  {
+   "text": "绿编开站",
+   "x": 1636,
+   "y": 352,
+   "width": 61,
+   "height": 21
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "在我的族群，其实没有「逛街」这回事",
+   "x": 677,
+   "y": 869,
+   "width": 537,
+   "height": 40
+  },
+  {
+   "text": "》",
+   "x": 1524,
+   "y": 960,
+   "width": 38,
+   "height": 35
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/interact01_analyze.json"
+}

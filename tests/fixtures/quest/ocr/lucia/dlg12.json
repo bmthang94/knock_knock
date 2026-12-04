@@ -1,0 +1,27 @@
+{
+ "ocr_texts": [
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "其实我早就选好商家了。一个是汀曼大师的咖啡店，其中的「薄荷黑咖」非常",
+   "x": 416,
+   "y": 844,
+   "width": 1086,
+   "height": 42
+  },
+  {
+   "text": "棒…那种冰凉狂躁的程度，就和提尔锋一模一样！",
+   "x": 417,
+   "y": 891,
+   "width": 698,
+   "height": 44
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg12_analyze.json"
+}

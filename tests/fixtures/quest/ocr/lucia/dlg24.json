@@ -1,0 +1,154 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 76,
+   "y": 29,
+   "width": 64,
+   "height": 26
+  },
+  {
+   "text": "NE",
+   "x": 114,
+   "y": 67,
+   "width": 60,
+   "height": 50
+  },
+  {
+   "text": "邀约同行",
+   "x": 236,
+   "y": 62,
+   "width": 114,
+   "height": 35
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "自由同行",
+   "x": 119,
+   "y": 171,
+   "width": 92,
+   "height": 31
+  },
+  {
+   "text": "COFF CAFE",
+   "x": 738,
+   "y": 187,
+   "width": 231,
+   "height": 87
+  },
+  {
+   "text": "MADE BY TINMASTER",
+   "x": 812,
+   "y": 246,
+   "width": 149,
+   "height": 30
+  },
+  {
+   "text": "卢西娅",
+   "x": 790,
+   "y": 337,
+   "width": 73,
+   "height": 32
+  },
+  {
+   "text": "COFF CAFE",
+   "x": 1107,
+   "y": 453,
+   "width": 72,
+   "height": 21
+  },
+  {
+   "text": "订业特调",
+   "x": 1117,
+   "y": 478,
+   "width": 42,
+   "height": 15
+  },
+  {
+   "text": "Tie master's Special",
+   "x": 1092,
+   "y": 491,
+   "width": 89,
+   "height": 18
+  },
+  {
+   "text": "(2)",
+   "x": 1110,
+   "y": 518,
+   "width": 32,
+   "height": 27
+  },
+  {
+   "text": "+#20",
+   "x": 1092,
+   "y": 609,
+   "width": 33,
+   "height": 19
+  },
+  {
+   "text": "订量大师特调",
+   "x": 1072,
+   "y": 630,
+   "width": 64,
+   "height": 28
+  },
+  {
+   "text": "Tin masters Super",
+   "x": 1061,
+   "y": 644,
+   "width": 83,
+   "height": 29
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "打开游戏",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "国际服-换服-欧洲",
+     "area_type": "text",
+     "x": 1092,
+     "y": 491,
+     "width": 89,
+     "height": 18,
+     "text": "Tie master's Special",
+     "confidence": 0.9422
+    },
+    {
+     "area_name": "国际服-换服-亚洲",
+     "area_type": "text",
+     "x": 1061,
+     "y": 644,
+     "width": 83,
+     "height": 29,
+     "text": "Tin masters Super",
+     "confidence": 0.976
+    }
+   ]
+  },
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8022
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg24_analyze.json"
+}

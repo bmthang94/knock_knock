@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ctypes
 import re
+from pathlib import Path
 import sys
 import time
 from typing import TYPE_CHECKING
@@ -58,6 +59,67 @@ from zzz_od.operation.transport import Transport
 from . import const
 from . import screen as sc
 from .config import KnockKnockConfig
+from .trust.decisions import (
+    EncounterAction,
+    OcrItem,
+    ScheduleEntry,
+    ScheduleObservation,
+    ScheduleState,
+    choose_unique,
+    classify_schedule,
+    decide_invite,
+    decide_start,
+    verify_invite_target,
+)
+from .trust.chat_list import (
+    ScheduleEntryAccumulator,
+    done_titles_from_rows,
+    entries_from_rows,
+    parse_chat_rows,
+)
+from .trust.list_scan import (
+    TRUST_SCAN_MAX_SCROLLS,
+    TRUST_SCAN_STEP,
+    TRUST_SCAN_STABLE_READS,
+    scan_list,
+)
+from .trust.encounter_runner import EncounterRunner
+from .trust import lumina
+from .trust.learn_policy import StoryOption, choose_reply
+from .trust.novelty import NoveltyLog
+from .trust.route_history import RewardObs, RouteHistory, make_context
+from .trust.ocr_observer import observe_encounter
+from .trust.ports import TRUST_LOOP_WAIT, TrustPorts
+from .trust.profiles import ANTON, BEN, BEN_LUMINA_SQUARE, CLEANUP_ENDS, PROFILES, EventProfile
+from .trust.progress import (
+    _pending_key,
+    AppointmentRecord,
+    ProgressStore,
+    ProgressUnreadable,
+    Stage,
+    appointment_key,
+)
+from .trust.textnorm import contains as trust_contains, equals as trust_equals, normalize
+from .quest import chain as quest_chain
+from .quest.adapter import make_quest_ports
+from .quest.errors import ReasonCode
+from .quest.profile_loader import ProfileInvalid, load_bundled_profiles
+from .quest.ports import QuestPorts
+from .quest.profiles import QuestProfile
+from .quest.progress import QuestProgressStore, quest_progress_path
+from .quest.runner import QuestConfig, confirm_contacts
+from .quest.runlog import QuestRunLog, RunResult, RunSummary, RunlogUnwritable, run_logged
+
+def _file_sha(path: str) -> str:
+    import hashlib
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return '?'
+
+
+# 模块导入当刻的源码哈希：证明「已加载代码」而不是「磁盘上现在的文件」
+_APP_SHA_AT_IMPORT: str = _file_sha(__file__)
 
 if TYPE_CHECKING:
     from numpy import ndarray
@@ -104,6 +166,71 @@ class AgentRow:
         )
 
 
+# ─── 日程卡视觉证据纯函数（real 帧 2026-11-28 标定；脉冲边框所以阈值宽松） ───
+CARD_SELECTED_MIN = 0.20   # 选中：黄绿高亮像素占比 >= 0.20（实机选中 0.368/0.38）
+CARD_UNSELECTED_MAX = 0.10  # 未选中 <= 0.10（实机未选 0.042/0.035/0.0）
+JOIN_ENABLED_MIN_MAX = 200     # 加入日程可用：灰度 max >= 200（实机 255）
+JOIN_ENABLED_MIN_FRAC = 0.015  # 且 >150 像素占比 >= 0.015（实机 0.031）
+JOIN_DISABLED_MAX = 130        # 不可用：max <= 130 且 frac150 == 0（实机 105/0.0）
+
+
+def yellow_green_fraction(region) -> float:
+    """区域里「黄绿高亮」（R>150 且 G>170 且 B<120）像素占比。选中徽章的颜色证据。"""
+    import numpy as _np
+    if region.size == 0:
+        return 0.0
+    arr = region
+    mask = (arr[:, :, 2] > 150) & (arr[:, :, 1] > 170) & (arr[:, :, 0] < 120)
+    return float(mask.mean())
+
+
+def join_gray_stats(region) -> tuple[float, float]:
+    """加入日程条区灰度 (max, >150 占比)。可用 = 亮白文字/底，不可用 = 灰。"""
+    import numpy as _np
+    if region.size == 0:
+        return 0.0, 0.0
+    gray = region.astype(_np.float64).mean(axis=2)
+    return float(gray.max()), float((gray > 150).mean())
+
+
+def classify_selected(frac: float) -> str:
+    """selected / unselected / ambiguous（脉冲边框 => 中间带绝不猜）。"""
+    if frac >= CARD_SELECTED_MIN:
+        return 'selected'
+    if frac <= CARD_UNSELECTED_MAX:
+        return 'unselected'
+    return 'ambiguous'
+
+
+def classify_join_enabled(max_gray: float, frac150: float) -> str:
+    """enabled / disabled / ambiguous。"""
+    if max_gray >= JOIN_ENABLED_MIN_MAX and frac150 >= JOIN_ENABLED_MIN_FRAC:
+        return 'enabled'
+    if max_gray <= JOIN_DISABLED_MAX and frac150 == 0.0:
+        return 'disabled'
+    return 'ambiguous'
+
+
+SCHEDULE_EVIDENCE_KEYWORDS = (
+    '月', '日', '星期', '周', '上午', '下午', '夜晚', '凌晨',
+    '时', '分', '前往', '地点', '沿江', '步道', '剩余', '已到', '过期',
+)
+
+
+def schedule_evidence_quotes(labels: list) -> list:
+    """只按原文摘出含日程线索词的 OCR 文字，不做任何推断。
+
+    到期/时间状态一律不写死：除非某个标签字面写出来，否则保持 unknown。
+    """
+    out = []
+    for t in labels or []:
+        if not isinstance(t, str):
+            continue
+        if any(k in t for k in SCHEDULE_EVIDENCE_KEYWORDS):
+            out.append(t)
+    return out
+
+
 class KnockKnockApp(ZApplication):
     """在录像店打开 knock knock，挑在线的代理人发邀约并走完对话，每天最多 3 次。"""
 
@@ -132,8 +259,24 @@ class KnockKnockApp(ZApplication):
         self._homing_steps: int = 0
         # 进入前控制器的后台模式状态，退出时还原
         self._prev_background_mode: bool | None = None
+        # ─── Ben 信赖目标模式（实验性 opt-in，默认关）───
+        self.trust_ports: TrustPorts = TrustPorts(
+            read_schedule=self._live_read_schedule, playcover_ben_route=sys.platform == 'darwin',
+        )
+        # 进度文件路径：None 时从配置文件位置推导（见 _trust_store）
+        self.trust_progress_path: Path | None = None
+        self.trust_invites_sent: int = 0
+        self.trust_completed: int = 0
+        self.trust_stop_reason: str = ''
+        self._trust_profile: EventProfile | None = None
+        self._trust_entry = None  # 日程核对时匹配到的 ScheduleEntry
+        self._trust_key: str | None = None
+        self._trust_reply_clicked: bool = False
+        self._trust_period_verified: bool = False
 
     def handle_init(self) -> None:
+        import uuid as _uuid
+
         log.info('薇薇安要和法厄同把日子过好')
         self.invite_done = 0
         self.invite_attempts = 0
@@ -143,8 +286,53 @@ class KnockKnockApp(ZApplication):
         self.remain_before = -1
         self.no_available_found = False
         self._need_scroll_top = True
+        self.trust_invites_sent = 0
+        self.trust_completed = 0
+        self.trust_stop_reason = ''
+        self._trust_profile = BEN if self.config.ben_trust_enabled else None
+        self._trust_entry = None
+        self._trust_key = None
+        self._trust_reply_clicked = False
+        self._trust_period_verified = False
+        self._quest_stop_code = None
+        self._quest_run_id = _uuid.uuid4().hex[:8]
+        self._quest_summary = None
+        self._trust_last_items: list = []
+        self._learn_settle_count = 0
+        self._learn_choices_made = 0
+        self._clock_back_clicks = 0
+        self._clock_rounds = 0
+        self._clock_run_id = _uuid.uuid4().hex[:8]
+        if self._trust_profile is not None or self._learn_mode():
+            self._log_trust_identity()
         self._homing_steps = 0
         self._use_keyboard_mouse()
+
+    def _log_trust_identity(self) -> None:
+        """目标模式启动时记一行「实际加载的代码」：路径 + 源码哈希 + 端口配置（测试身份证明用）。"""
+        import hashlib
+        import os
+
+        from . import trust as trust_pkg
+        from .trust import chat_list
+
+        def digest(path: str) -> str:
+            try:
+                return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+            except OSError:
+                return '?'
+
+        ports = self.trust_ports
+        log.info(
+            f'[trust-identity] pid={os.getpid()} app={os.path.realpath(__file__)}#{digest(__file__)} loaded_sha={_APP_SHA_AT_IMPORT} '
+            f'chat_list={os.path.realpath(chat_list.__file__)}#{digest(chat_list.__file__)} '
+            f'trust_pkg={os.path.realpath(trust_pkg.__file__)} app_id={const.APP_ID} '
+            f'ben_enabled={self.config.ben_trust_enabled} learn_enabled={self._learn_mode()} period={self.config.ben_trust_period} '
+            f'ports={{read_schedule:{ports.read_schedule is not None},'
+            f'period_buttons:{ports.period_buttons is not None},'
+            f'screen_recognizer:{ports.screen_recognizer is not None},'
+            f'travel_gate:{ports.travel_gate is not None}}}'
+        )
 
     def after_operation_done(self, result: OperationResult) -> None:
         self._restore_input_mode()
@@ -296,6 +484,12 @@ class KnockKnockApp(ZApplication):
         if wait > 0:
             time.sleep(wait)
 
+    def _trust_scroll_list(self, down: int | float, wait: float = 0.0) -> None:
+        """在列表区滚轮。down 为正往下滚、为负往上滚。"""
+        self.ctx.controller.scroll(down, sc.LIST_SCROLL_POINT)
+        if wait > 0:
+            time.sleep(wait)
+
     def _navigation_active(self) -> bool:
         return self.ctx.run_context.is_context_running
 
@@ -399,6 +593,45 @@ class KnockKnockApp(ZApplication):
             return None
         found.sort(key=lambda pair: pair[0])
         return found[0][1]
+
+    def _find_option_bars(self, screen: ndarray) -> list[tuple[int, int, int, int]]:
+        """找出 REPLY 选项组里所有白色选项条，返回全图坐标 (x1,y1,x2,y2) 按 y 排序。
+
+        形状/颜色判据与 `_find_dialog_option` 完全一致（同一批 screen 常量），
+        区别只是返回全部条而不是最上面那根的中心 —— 目标模式需要按条核对文字，
+        绝不按"最上面那根"猜。`_find_dialog_option` 本身一字未动。
+        """
+        area = sc.CHAT_AREA
+        part = cv2_utils.crop_image_only(screen, area)
+        mask = cv2_utils.get_white_part(
+            part, noise_threshold=sc.OPTION_WHITE_NOISE_THRESHOLD,
+        )
+        contours, _ = cv2.findContours(
+            mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE,
+        )
+
+        min_width = area.width * sc.OPTION_MIN_WIDTH_RATIO
+        max_center_offset = area.width * sc.OPTION_MAX_CENTER_OFFSET_RATIO
+        area_center_x = (area.x1 + area.x2) // 2
+        min_center_y = area.y1 + area.height * sc.OPTION_MIN_Y_RATIO
+
+        found: list[tuple[int, tuple[int, int, int, int]]] = []
+        for contour in contours:
+            x, y, w, h = cv2.boundingRect(contour)
+            if h < sc.OPTION_MIN_HEIGHT or h > sc.OPTION_MAX_HEIGHT:
+                continue
+            if w < min_width or w / h < sc.OPTION_MIN_ASPECT:
+                continue
+            center_x = area.x1 + x + w // 2
+            center_y = area.y1 + y + h // 2
+            if abs(center_x - area_center_x) > max_center_offset:
+                continue
+            if center_y < min_center_y:
+                continue
+            found.append((y, (area.x1 + x, area.y1 + y, area.x1 + x + w, area.y1 + y + h)))
+
+        found.sort(key=lambda pair: pair[0])
+        return [bar for _y, bar in found]
 
     def _find_click_to_advance(self, screen: ndarray) -> Point:
         """没有选项组时（对方正在说话）找一个能推进对话的点。
@@ -563,6 +796,43 @@ class KnockKnockApp(ZApplication):
         return self._has_text(screen, sc.SCREEN_TITLE_KEYWORD, sc.TITLE_AREA,
                               percent=0.8)
 
+    def _is_world_screen(self, screen: ndarray) -> bool:
+        """大世界普通画面的正向身份（用 OD 既有画面识别；认不出/异常 => False）。
+
+        测试替身可直接替换本方法注入判定。绝不靠坐标/新 OCR 字符串猜。
+        """
+        try:
+            screen_name = self.check_and_update_current_screen(screen)
+        except Exception:
+            return False
+        return screen_name == '大世界-普通'
+
+    def _pending_reply_present(self, screen: ndarray) -> bool:
+        """knock knock 里有待回复的 REPLY 选项组 = 邀约/对话悬在空中。
+
+        实机事故 2026-11-28：此状态下 X 关不掉窗口，任何「以为关掉了」的
+        后续坐标点击都会落在回复条上 —— 所以它是目标模式的全局禁输入信号。
+        """
+        if not self._in_knock_knock(screen):
+            return False
+        return self._has_text(screen, sc.KEYWORD_REPLY, sc.CHAT_AREA, percent=0.8)
+
+    def _confirm_transition(self, predicate, tries: int = 4, wait: float = 0.5) -> bool:
+        """点击后的转移确认：有界 fresh 截图 + 暂停/停止闸门。
+
+        确认不到 => False，调用方不得再发任何依赖前一次点击结果的输入。
+        """
+        for _ in range(max(1, tries)):
+            if self._trust_input_blocked():
+                return False
+            time.sleep(wait)
+            try:
+                if predicate(self.screenshot()):
+                    return True
+            except Exception:
+                pass
+        return False
+
     def _read_remain(self, screen: ndarray) -> int:
         """读「剩余邀约N/3」里的 N，读不到返回 -1。"""
         for text in self._ocr_texts(screen, sc.REMAIN_AREA):
@@ -680,6 +950,30 @@ class KnockKnockApp(ZApplication):
         目的地用「房间」：和贝果计划、情报板一致，落点就在录像店室内，
         开门就能按 Q。
         """
+        settings = self._quest_settings()
+        if settings.enabled:
+            if quest_chain.settings_conflict(
+                settings,
+                ben=self._trust_profile is not None,
+                learn=self._learn_mode(),
+                clock=self._clock_mode(),
+            ):
+                return self._quest_stop(ReasonCode.CONFIG_CONFLICT)
+            # TODO phase-11: xóa nhánh quest-only này cùng lúc nối cạnh 转同行
+            return self.round_success(status=quest_chain.STATUS_COMPANION_MODE)
+        if self._clock_mode():
+            # 时钟模式：起点零输入 —— 绝不 Transport、绝不截图外的任何动作。
+            # 从当前画面（日程视图/菜单/大世界）只走返回控件回大世界读 HUD。
+            log.info('时钟模式：跳过 Transport，零输入起步')
+            return self.round_success('时钟模式')
+        learn = self._learn_mode()
+        if self._trust_profile is not None and not learn:
+            if self._pending_reply_present(self.screenshot()):
+                return self._target_stop('pending_invite_dialogue')
+            return self.round_success('目标模式')
+        if learn and self._in_knock_knock(self.screenshot()):
+            log.info('学习模式：knock knock 已打开，跳过 Transport')
+            return self.round_success()
         op = Transport(self.ctx, '录像店', '房间')
         return self.round_by_op_result(op.execute())
 
@@ -693,18 +987,71 @@ class KnockKnockApp(ZApplication):
         上一次运行可能停在联系人页，重开时不一定回到会话页；而会话页正是
         过期邀约挂着的地方，位置不对就清不到。
         """
+        if self._clock_mode():
+            # 时钟模式绝不该走到这里（transport 已路由）；兜底零输入 fail 终结，
+            # 防止 ignore_status 兜底边把流程带进 legacy 序列。
+            log.warning('时钟模式误入 invoke 节点，零输入终结')
+            return self.round_fail('时钟模式误入')
         screen = self.screenshot()
+        guarded = self._guarded_mode()
+        learn = self._learn_mode()
+        if self._trust_profile is not None and not learn:
+            if self._pending_reply_present(screen):
+                return self._target_stop('pending_invite_dialogue')
+            return self.round_success('目标模式')
+        if learn and self._trust_profile is not None and not self._pending_reply_present(screen):
+            # learn + ben 同开且起点已在联系人页（fresh 正向身份）：只读联系人检查，
+            # 绝不走 Transport/清理/legacy 挑人，也不点 tab。
+            if self._on_contacts_positive(screen):
+                return self.round_success('学习联系人页')
+        if guarded and self._pending_reply_present(screen):
+            # 悬空的回复组：X 关不掉窗口（实机事故 2026-11-28）。
+            # ben 目标 => 停手；学习 => 零输入直接进学习循环（无 tab 点击）。
+            if learn:
+                return self.round_success('学习模式')
+            return self._target_stop('pending_invite_dialogue')
         if not self._in_knock_knock(screen):
+            if guarded:
+                # 世界入口点击前必须有正向大世界身份 —— 绝不假设上一击的结果
+                if not self._is_world_screen(screen):
+                    return self._target_stop('world_not_identified')
             self._open_from_world()
-            after_open = self.screenshot()
+            if guarded:
+                if not self._confirm_transition(self._in_knock_knock):
+                    return self._target_stop('open_not_confirmed')
+                after_open = self.screenshot()
+                if self._pending_reply_present(after_open):
+                    if learn:
+                        return self.round_success('学习模式')
+                    return self._target_stop('pending_invite_dialogue')
+            else:
+                after_open = self.screenshot()
             if not self._in_knock_knock(after_open):
                 log.info(f'打开入口后没认出 knock knock，画面文字：{self._ocr_texts(after_open)}')
                 save_debug_image(cv2.cvtColor(after_open, cv2.COLOR_BGR2RGB),
                                  prefix='knock_knock_after_open')
                 return self.round_retry('已尝试唤出，等待界面', wait=1)
 
+        if learn:
+            if self._trust_profile is not None and self._invite_once_id():
+                # 一次性新邀约（opt-in）：打开后只点一次联系人 tab，正向联系人页身份才路由
+                if not self._pending_reply_present(self.screenshot()):
+                    if self._on_contacts_positive(self.screenshot()):
+                        return self.round_success('学习联系人页')
+                    if not self._target_click(sc.TAB_CONTACT_POINT, wait=sc.NAV_WAIT):
+                        return self._target_stop('paused_or_stopped')
+                    if self._confirm_transition(self._on_contacts_positive):
+                        return self.round_success('学习联系人页')
+                    return self._target_stop('contacts_tab_unconfirmed')
+            # 学习模式不需要 tab 导航：会话页/联系人页对学习无意义，省一次输入
+            return self.round_success('学习模式')
         # 显式点中间 tab，保证在会话页
         self._click(sc.TAB_CHAT_POINT, wait=sc.NAV_WAIT)
+        # 优先级：学习 > ben目标 > legacy。默认关时动作序列一字不差。
+        if self.config is not None and getattr(self.config, 'trust_learn_enabled', False):
+            return self.round_success('学习模式')
+        if self._trust_profile is not None:
+            return self.round_success('目标模式')
         return self.round_success('已唤出，停在会话页')
 
     @node_from(from_name='唤出 knock knock')
@@ -769,10 +1116,183 @@ class KnockKnockApp(ZApplication):
         self._back_to_contact_list()
         return self.round_retry('切到联系人列表', wait=0.5)
 
+    def _select_row(self, rows: list[AgentRow]) -> tuple[AgentRow | None, int]:
+        """从当前屏选出要点的那一行。
+
+        默认模式（原 0.1.6 逻辑，一字不改）：从上到下第一个「在线且没扫过」的。
+        目标模式：只选**整名归一化相等**于目标角色别名、且在线、且没扫过的行 ——
+        绝不选其他角色，绝不退而求其次；没有就返回 None（遍历继续滚列表，
+        到底后走原有的「没有可邀约」出口）。
+        """
+        profile = self._trust_profile
+        if profile is not None:
+            # 目标模式：同名行（整名相等，不看状态/扫没扫过）两行以上就是歧义，绝不猜
+            matched = [
+                row for row in rows
+                if any(trust_equals(row.name, alias) for alias in profile.contact_names)
+            ]
+            if len(matched) >= 2:
+                self.trust_stop_reason = 'duplicate_target_rows'
+                return None, -1
+        for index, row in enumerate(rows):
+            if not row.available or row.name in self.scanned_names:
+                continue
+            if profile is not None and not any(
+                trust_equals(row.name, alias) for alias in profile.contact_names
+            ):
+                continue
+            return row, index
+        return None, -1
+
+    def _trust_store(self) -> ProgressStore:
+        """信赖进度文件。默认放在应用配置文件旁边；测试可用 trust_progress_path 覆盖。"""
+        if self.trust_progress_path is not None:
+            return ProgressStore(Path(self.trust_progress_path))
+        config_path = Path(getattr(self.config, 'file_path', 'knock_knock_mac.yml'))
+        return ProgressStore(config_path.with_name('knock_knock_mac_trust_progress.json'))
+
+    def _agent_row_state(self, agent_row) -> str:
+        """在线/联络中/读不到 三态。状态行被底栏遮住时是空串 = 读不到。"""
+        for word in sc.STATUS_BUSY:
+            if str_utils.find_by_lcs(word, agent_row.status, percent=0.85):
+                return 'busy'
+        for word in sc.STATUS_AVAILABLE:
+            if str_utils.find_by_lcs(word, agent_row.status, percent=0.85):
+                return 'available'
+        return 'unreadable'
+
+    def _seek_target_row(self, guard=None) -> tuple:
+        """目标联系人寻找（只选行，不点击）：方向无关扫描 + 唯一在线别名行。
+
+        返回 (row|None, 停手原因|None)。输入只有滚动。guard(frame)->bool 可选：
+        每次读帧都要过它（联系人页身份守卫），不过就当读不到 => 扫描不再滚动。
+        默认 guard=None 时与旧 _target_seek_contact 的扫描逻辑一字不差。
+        """
+        profile = self._trust_profile
+        assert profile is not None
+        aliases = tuple(profile.contact_names)
+        last_agent_rows: list = []
+
+        def read_rows():
+            frame = self.screenshot()
+            if guard is not None and not guard(frame):
+                return None
+            agent_rows = self._read_agent_rows(frame)
+            if len(agent_rows) == 0:
+                return None
+            nonlocal last_agent_rows
+            last_agent_rows = agent_rows
+            return [(row.name, row.status) for row in agent_rows]
+
+        def stop_when(rows) -> bool:
+            return any(
+                trust_equals(name, alias)
+                for name, _status in rows
+                for alias in aliases
+            )
+
+        def scroll_cb(delta: int) -> None:
+            """联系人页滚动（仅本函数：扫描 + 底边 nudge）。macOS 实测（2026-11-29）：
+            虚拟 HID 滚轮单次 ±20（controller.scroll(±4)）游戏不消费，±1（±0.2）才会动，
+            所以 darwin 上每步只发一个 HID 单位，保留符号；其他平台沿用原 delta。"""
+            if self._trust_input_blocked() or not delta:
+                return
+            amount = (0.2 if delta > 0 else -0.2) if sys.platform == 'darwin' else delta
+            self._trust_scroll_list(amount, wait=sc.SCROLL_WAIT)
+
+        scan = scan_list(
+            read_rows,
+            scroll_cb,
+            step=TRUST_SCAN_STEP,
+            max_scrolls=TRUST_SCAN_MAX_SCROLLS,
+            stable_reads=TRUST_SCAN_STABLE_READS,
+            allow_scroll=lambda: not self._trust_input_blocked(),
+            stop_when=stop_when,
+        )
+        log.info(
+            '目标模式联系人扫描：'
+            f'reason={scan.reason}, scrolls={scan.scrolls}, moved={scan.moved}, '
+            f'first_moving_sign={scan.first_moving_sign:+d}'
+        )
+        for line in scan.trace:
+            log.info(f'目标模式联系人扫描步骤：{line}')
+
+        if scan.reason != 'stopped_on_target':
+            return None, f'target_contact_not_found:{scan.reason}'
+
+        matched = [
+            row for row in last_agent_rows
+            if any(trust_equals(row.name, alias) for alias in aliases)
+        ]
+        if len(matched) == 0:
+            return None, 'target_row_not_unique'
+        if len(matched) >= 2:
+            return None, 'duplicate_target_rows'
+        row = matched[0]
+
+        # 实机 2026-11-28 09:19：目标行可能停在视口底边被「全部联系人」遮住
+        # 状态行。读不到不是忙碌 —— 最多 2 次小步 nudge(-1) 把它露出来再判。
+        state = self._agent_row_state(row)
+        nudges = 0
+        while state == 'unreadable' and nudges < 2:
+            if self._trust_input_blocked():
+                return None, 'paused_or_stopped'
+            scroll_cb(-1)
+            nudges += 1
+            refreshed_frame = self.screenshot()
+            if guard is not None and not guard(refreshed_frame):
+                return None, 'target_status_unreadable'
+            refreshed = self._read_agent_rows(refreshed_frame)
+            matched = [
+                r for r in refreshed
+                if any(trust_equals(r.name, alias) for alias in aliases)
+            ]
+            if len(matched) != 1:
+                return None, 'target_status_unreadable'
+            row = matched[0]
+            state = self._agent_row_state(row)
+        if state == 'unreadable':
+            return None, 'target_status_unreadable'
+        if state == 'busy':
+            return None, 'target_busy'
+        return row, None
+
+    def _target_seek_contact(self) -> OperationRoundResult:
+        """目标模式联系人寻找：方向无关扫描，命中唯一在线别名行点一次（只选卡片）。
+
+        绝不点邀约/确认；找不到/歧义/忙碌/阻断都停手，输入只有滚动。
+        """
+        row, reason = self._seek_target_row()
+        if row is None:
+            return self._target_stop(reason)
+        if self._pending_reply_present(self.screenshot()):
+            return self._target_stop('pending_invite_dialogue')
+        if not self._target_click(row.center, wait=sc.NAV_WAIT):
+            return self._target_stop('paused_or_stopped')
+        self.current_agent = row.name
+        self.scanned_names.add(row.name)
+        log.info(f'目标模式选中 {row.name}（{row.status}）')
+        return self.round_success(status='目标已选中', data=row.name)
+
     @node_from(from_name='确认在列表')
     @node_from(from_name='完成后换人', status='继续下一个')
+    @node_from(from_name='目标-确认在列表', status='目标在列表')
     @operation_node(name='挑选代理人', screenshot_before_round=False)
     def pick_agent(self) -> OperationRoundResult:
+        """默认模式沿用 fork main 的逻辑；目标模式把除「目标已选中」外的成功
+        终态全部转成停手（绝不流进 legacy 的结束/换人链路）。"""
+        result = self._pick_agent_body()
+        if self._trust_profile is None:
+            return result
+        from one_dragon.base.operation.operation_round_result import (
+            OperationRoundResultEnum,
+        )
+        if (result.result == OperationRoundResultEnum.SUCCESS
+                and result.status not in ('目标已选中', '目标停止')):
+            return self._target_stop(f'pick:{result.status}')
+        return result
+
+    def _pick_agent_body(self) -> OperationRoundResult:
         """从列表**最上面**开始，挑第一个「在线」的代理人并点它。
 
         键鼠的优势：滚轮不会循环，可以稳稳滚回顶部；每行位置由 OCR 实时给出，
@@ -796,6 +1316,11 @@ class KnockKnockApp(ZApplication):
             log.info('剩余邀约 0/3，今天已约满')
             return self.round_success(status='次数已用完')
 
+        if self._trust_profile is not None:
+            # 目标模式：联系人选择不跨 tab 保留（实机 2026-11-28），必须用
+            # 方向无关的扫描重新找目标行。legacy 滚顶/翻页路径不动。
+            return self._target_seek_contact()
+
         if self._need_scroll_top:
             if self._homing_steps >= 150:
                 return self.round_fail('联系人回顶达到总步数上限')
@@ -814,12 +1339,11 @@ class KnockKnockApp(ZApplication):
             if len(rows) == 0:
                 return self.round_retry('读不到联系人列表', wait=1)
 
-            target = None
-            target_index = -1
-            for index, row in enumerate(rows):
-                if row.available and row.name not in self.scanned_names:
-                    target, target_index = row, index
-                    break
+            target, target_index = self._select_row(rows)
+
+            if (self._trust_profile is not None and target is None
+                    and self.trust_stop_reason == 'duplicate_target_rows'):
+                return self._target_stop('duplicate_target_rows')
 
             if target is not None:
                 if not self._navigation_active():
@@ -831,7 +1355,9 @@ class KnockKnockApp(ZApplication):
                     f'（当前屏第 {target_index + 1} 行，{target.status}）',
                 )
                 self._click(target.center, wait=sc.NAV_WAIT)
-                return self.round_success(status='已选中', data=self.current_agent)
+                # 目标模式用专属状态分流，默认模式原状态一字不改
+                status = '目标已选中' if self._trust_profile is not None else '已选中'
+                return self.round_success(status=status, data=self.current_agent)
 
             # 这一屏没有可邀约的，往下滚一屏再看；滚不动说明到底了
             before_positions = self._row_positions(rows)
@@ -853,6 +1379,113 @@ class KnockKnockApp(ZApplication):
         self.no_available_found = True
         return self.round_success(status='没有可邀约')
 
+    @node_from(from_name=quest_chain.NODE_TRANSPORT, status=quest_chain.STATUS_COMPANION_MODE)
+    @operation_node(name=quest_chain.NODE_RUN, screenshot_before_round=False)
+    def quest_run_node(self) -> OperationRoundResult:
+        """跑同行任务核心；所有输入都在 quest 端口/门禁内，停手码不再继续。"""
+        if self._trust_input_blocked():
+            return self._quest_stop(ReasonCode.USER_STOP)
+        settings = self._quest_settings()
+        store = self._quest_store()
+        if store.load_error:
+            return self._quest_stop(ReasonCode.PROGRESS_UNREADABLE)
+        try:
+            profiles = self._quest_profiles(settings)
+        except ProfileInvalid:
+            return self._quest_stop(ReasonCode.PROFILE_INVALID)
+        if not profiles:
+            return self._quest_stop(ReasonCode.PROFILE_INVALID)
+        summary = run_logged(
+            self._quest_ports(),
+            profiles,
+            store,
+            base_dir=self._quest_base_dir(),
+            run_id=self._quest_run_id,
+            config=QuestConfig(
+                max_quests_per_run=settings.max_quests_per_run,
+                dry_run=settings.dry_run,
+                perception_probe=settings.perception_probe,
+            ),
+            in_knock_knock=self._in_knock_knock,
+        )
+        self._quest_summary = summary
+        status, code = quest_chain.run_status(summary)
+        if code is not None:
+            return self._quest_stop(code)
+        text = ','.join(result.status.value for result in summary.results) or 'empty'
+        return self.round_success(status=status, data=text)
+
+    @node_from(from_name=quest_chain.NODE_RUN, status=quest_chain.STATUS_RUN_DONE)
+    @operation_node(name=quest_chain.NODE_CONFIRM, screenshot_before_round=False)
+    def quest_confirm_node(self) -> OperationRoundResult:
+        """只读通讯录并按 [已办] 关闭锁；不点卡片、不发邀约。"""
+        if self._trust_input_blocked():
+            return self._quest_stop(ReasonCode.USER_STOP)
+        settings = self._quest_settings()
+        store = self._quest_store()
+        if store.load_error:
+            return self._quest_stop(ReasonCode.PROGRESS_UNREADABLE)
+        try:
+            profiles = self._quest_profiles(settings)
+        except ProfileInvalid:
+            return self._quest_stop(ReasonCode.PROFILE_INVALID)
+        if not profiles:
+            return self._quest_stop(ReasonCode.PROFILE_INVALID)
+
+        log_handle = QuestRunLog(self._quest_base_dir(), f'{self._quest_run_id}-confirm')
+        try:
+            log_handle.start()
+        except RunlogUnwritable:
+            return self._quest_stop(ReasonCode.RUNLOG_UNWRITABLE)
+        try:
+            wrapped = log_handle.wrap_ports(self._quest_ports())
+            confirm = confirm_contacts(
+                wrapped,
+                store,
+                profiles,
+                in_knock_knock=self._in_knock_knock,
+            )
+            results: list[RunResult] = []
+            for outcome in confirm.outcomes:
+                if outcome.reason is None:
+                    continue
+                profile = outcome.profile
+                results.append(RunResult(
+                    self._quest_run_id,
+                    profile.character_id if profile is not None else '',
+                    profile.event_id if profile is not None else '',
+                    outcome.reason,
+                ))
+            if confirm.stop is not None:
+                results.append(RunResult(self._quest_run_id, '', '', confirm.stop))
+            if not results:
+                results.append(RunResult(self._quest_run_id, '', '', ReasonCode.NO_PENDING_CARD))
+            summary = log_handle.finish(RunSummary(self._quest_run_id, tuple(results)))
+        except BaseException:
+            log_handle.close()
+            raise
+
+        self._quest_summary = summary
+        code = quest_chain.stop_code_of(summary)
+        if confirm.stop is not None:
+            code = confirm.stop
+        if code is not None:
+            return self._quest_stop(code)
+        awaiting = sum(1 for outcome in confirm.outcomes if outcome.reason is ReasonCode.AWAITING_DONE)
+        skipped = sum(1 for outcome in confirm.outcomes if outcome.reason is ReasonCode.SKIPPED_NO_PROFILE)
+        message = f'closed={len(confirm.closed)}, awaiting_done={awaiting}, skipped_no_profile={skipped}'
+        return self.round_success(status=quest_chain.STATUS_CONFIRM_DONE, data=message)
+
+    @node_from(from_name=quest_chain.NODE_TRANSPORT, status=quest_chain.STATUS_STOP)
+    @node_from(from_name=quest_chain.NODE_RUN, status=quest_chain.STATUS_STOP)
+    @node_from(from_name=quest_chain.NODE_CONFIRM, status=quest_chain.STATUS_STOP)
+    @operation_node(name=quest_chain.NODE_STOP, screenshot_before_round=False)
+    def quest_stop_node(self) -> OperationRoundResult:
+        """同行停手终点：只写日志，绝不点击/推杆，也不进 结束。"""
+        code = self._quest_stop_code or ReasonCode.UNEXPECTED_SCREEN
+        log.warning(f'同行停止：{code.value}。{quest_chain.guidance(code)}')
+        return self.round_fail(code.value)
+
     @node_from(from_name='挑选代理人', status='没有可邀约')
     @node_from(from_name='挑选代理人', status='次数已用完')
     @node_from(from_name='挑选代理人', status='已扫描到上限')
@@ -864,6 +1497,7 @@ class KnockKnockApp(ZApplication):
     @node_from(from_name='跳过换人', status='已扫描到上限')
     @node_from(from_name='完成后换人', status='已完成邀约次数')
     @node_from(from_name='完成后换人', status='已扫描到上限')
+    @node_from(from_name=quest_chain.NODE_CONFIRM, status=quest_chain.STATUS_CONFIRM_DONE)
     @operation_node(name='结束', screenshot_before_round=False)
     def finish(self) -> OperationRoundResult:
         """收工：先把残留弹窗点掉，再点右上角 X 关界面。
@@ -884,10 +1518,17 @@ class KnockKnockApp(ZApplication):
                 continue
 
             if not self._in_knock_knock(screen):
-                return self.round_success(
+                message = (
                     f'完成 {self.invite_done} 次邀约，'
-                    f'跳过 {self.trust_full_count} 个信赖已满',
+                    f'跳过 {self.trust_full_count} 个信赖已满'
                 )
+                if self._trust_profile is not None:
+                    message += (
+                        f'；目标模式：邀约发出 {self.trust_invites_sent} 次，'
+                        f'赴约完成 {self.trust_completed} 次'
+                        + (f'，停手原因 {self.trust_stop_reason}' if self.trust_stop_reason else '')
+                    )
+                return self.round_success(message)
             self._click(sc.CLOSE_POINT, wait=sc.CLOSE_WAIT)
 
         return self.round_success(f'完成 {self.invite_done} 次邀约（界面未完全关闭）')
@@ -1212,6 +1853,2640 @@ class KnockKnockApp(ZApplication):
             return self.round_success(status='已扫描到上限')
 
         return self.round_success(status='继续下一个')
+
+    # ─── Ben 信赖目标模式节点（全部以「目标-」前缀隔离；只从目标状态进）───
+    # 这些节点的安全底线：任何实机证据缺失（端口 None、读不出、核对不过）
+    # 都停手、零输入；绝不按位置猜点，绝不用固定坐标兜底。
+
+    def _trust_ocr_items(self, frame) -> tuple[OcrItem, ...]:
+        return tuple(OcrItem(i.data, int(i.center.x), int(i.center.y))
+                     for i in self._ocr_results(frame))
+
+    def _read_selected_schedule(self, frame) -> ScheduleObservation | None:
+        """Read the selected title, character and meeting place from the same Schedule item."""
+        return self._selected_schedule(self._trust_ocr_items(frame))
+
+    @staticmethod
+    def _selected_schedule(items: tuple[OcrItem, ...]) -> ScheduleObservation | None:
+        if not any(i.text == '日程' and 1500 <= i.x <= 1850 and i.y < 120
+                   for i in items):
+            return None
+        titles = [i.text for i in items if 0 <= i.x < 800 and 270 <= i.y <= 320]
+        rows = [i.text for i in items if 900 <= i.x <= 1800 and 220 <= i.y <= 1000
+                and i.text.startswith('[信赖]')]
+        details = [i.text for i in items if 0 <= i.x < 800 and 380 <= i.y <= 600]
+        if len(titles) != 1 or sum(trust_equals(r[4:], titles[0]) for r in rows) != 1:
+            return ScheduleObservation(False, (), False)
+        meetings = [match for detail in details if (match := re.fullmatch(
+            r'和(?P<character>[^在]+?)在(?P<area>[^「『]+?)的[「『](?P<place>[^」』]+)[」』]见面[。.]?',
+            detail.strip(),
+        ))]
+        if len(meetings) != 1:
+            return ScheduleObservation(False, (), False)
+        character, area, place = (value.strip() for value in meetings[0].groups())
+        if not all((character, area, place)):
+            return ScheduleObservation(False, (), False)
+        # The observed Schedule layout does not establish a date or slot.
+        entry = ScheduleEntry(character, titles[0], '', destination=(area, place))
+        return ScheduleObservation(True, (entry,), False)
+
+    def _live_read_schedule(self, frame) -> ScheduleObservation | None:
+        """Read the current schedule in target mode, or the invite preflight in learn mode."""
+        if self._learn_mode():
+            return self._read_chat_schedule(frame)
+        return self._read_selected_schedule(frame)
+
+    def _read_chat_schedule(self, frame) -> ScheduleObservation | None:
+        """学习模式邀约前检查：会话 tab 可见行 + 双向有界扫描。
+
+        扫描完整性来自移动证据、两个方向的稳定端和相邻视口重叠；静止视口
+        绝不当作完整列表。扫描不完整时仍返回已读到的正向条目证据，但
+        empty_confirmed=False；读不出会话 tab 则返回 None（失败关闭）。
+        """
+        list_area = (sc.LIST_AREA.x1, sc.LIST_AREA.y1, sc.LIST_AREA.x2, sc.LIST_AREA.y2)
+        title_area = (sc.TITLE_AREA.x1, sc.TITLE_AREA.y1, sc.TITLE_AREA.x2, sc.TITLE_AREA.y2)
+
+        def rows_from_frame(current_frame):
+            items = [
+                OcrItem(item.data, int(item.center.x), int(item.center.y))
+                for item in self._ocr_results(current_frame)
+            ]
+            self._trust_last_items = items
+            return parse_chat_rows(items, list_area, title_area)
+
+        first_rows = rows_from_frame(frame)
+        if first_rows is None:
+            return None
+
+        first_read = True
+
+        def read_rows():
+            nonlocal first_read
+            if first_read:
+                # target_check_schedule 已为本回合截帧；第一次读取必须复用同一帧，
+                # 让扫描初始状态与节点观察一致。
+                first_read = False
+                return list(first_rows)
+            return rows_from_frame(self.screenshot())
+
+        profile = self._trust_profile
+        aliases = tuple(profile.contact_names) if profile is not None else ()
+        evidence_names = set(aliases) | set(ANTON.contact_names)
+
+        def stop_when(rows) -> bool:
+            """Ben 别名行（仅整名相等）出现 => 停扫，只读查看会话。"""
+            return any(
+                trust_equals(name, alias)
+                for name, _preview in rows
+                for alias in aliases
+            )
+
+        # 跨视口累积待办条目：之后视口里同一行被边缘裁切（预览空/变化）
+        # 绝不会删掉早前读到的 [待办] 正向证据（实机回归 2026-11-28）
+        accumulator = ScheduleEntryAccumulator()
+        alias_previews: dict[str, set] = {}
+        pending_seen: dict[tuple[str, str], None] = {}
+        done_seen: dict[tuple[str, str], None] = {}
+
+        def on_view(rows) -> None:
+            accumulator.add_rows(rows)
+            for entry in entries_from_rows(rows):
+                pending_seen[(entry.character, entry.title)] = None
+            for name, title in done_titles_from_rows(rows):
+                done_seen[(name, title)] = None
+            for name, preview in rows:
+                if any(trust_equals(name, alias) for alias in evidence_names):
+                    alias_previews.setdefault(name, set()).add(preview)
+
+        scan = scan_list(
+            read_rows,
+            lambda delta: self._trust_scroll_list(delta, wait=sc.SCROLL_WAIT),
+            step=TRUST_SCAN_STEP,
+            max_scrolls=TRUST_SCAN_MAX_SCROLLS,
+            stable_reads=TRUST_SCAN_STABLE_READS,
+            allow_scroll=lambda: not self._trust_input_blocked(),
+            on_view=on_view,
+            stop_when=stop_when if aliases else None,
+        )
+        log.info(
+            '目标模式日程扫描：'
+            f'reason={scan.reason}, scrolls={scan.scrolls}, moved={scan.moved}, '
+            f'end_a={scan.end_a_reached}, end_b={scan.end_b_reached}, '
+            f'first_moving_sign={scan.first_moving_sign:+d}'
+        )
+        for line in scan.trace:
+            log.info(f'目标模式日程扫描步骤：{line}')
+        for name, preview_set in sorted(alias_previews.items()):
+            log.info(f'目标模式Ben/Anton行预览：{name} -> {sorted(preview_set)}')
+        log.info(
+            f'目标模式日程标记统计：[待办] {len(pending_seen)} 条 {sorted(pending_seen)}，'
+            f'[已办] {len(done_seen)} 条 {sorted(done_seen)}'
+        )
+
+        dm_proof = False
+        if scan.reason == 'stopped_on_target':
+            dm_proof = self._inspect_target_dm(aliases, list_area)
+
+        # Ben 专属缺席证明：自己的 DM 完整读完、无约会卡片、全表扫描也没看到
+        # 任何 [待办] 行。注意这证明的是「Ben 没有约会」，聊天列表的底部仍未
+        # 证明 —— 但 Ben 的行已经找到，其余行与 Ben 的约会无关。
+        entries = accumulator.entries
+        empty_confirmed = scan.complete or bool(
+            dm_proof and scan.reason == 'stopped_on_target' and len(entries) == 0
+        )
+        return ScheduleObservation(
+            readable=True,
+            entries=entries,
+            empty_confirmed=empty_confirmed,
+        )
+
+    # DM 里有这些文字 = 有约会卡片/邀约入口，绝不能证明缺席
+    DM_APPOINTMENT_MARKERS = ('[待办]', '【待办】', '开始邀约同行', '查看日程', '加入日程', '赴约对象',
+                              'REPLY', '[回复]', '【回复】')
+    DM_END_MARKER = '以上为最新'
+
+    def _inspect_target_dm(self, aliases: tuple, list_area: tuple) -> bool:
+        """只读查看目标会话：唯一别名行点一次（绝不碰邀约/确认按钮），记录右侧文字。
+
+        返回 True = Ben 专属缺席证明成立：DM 读到结尾标记「以上为最新」（最多
+        重读 2 次）且没有任何约会卡片/邀约入口文字。0 个或 >=2 个匹配行、
+        点击被阻断、读不到结尾 => False（不证明）。
+        """
+        x1, y1, x2, y2 = list_area
+        hits = [
+            item for item in (self._trust_last_items or [])
+            if any(trust_equals(item.text, alias) for alias in aliases)
+            and x1 <= item.x <= x2 and y1 <= item.y <= y2
+        ]
+        if len(hits) != 1:
+            log.info(f'目标行不唯一（{len(hits)} 个），不点击查看 target_row_not_unique')
+            return False
+        target = hits[0]
+        if self._pending_reply_present(self.screenshot()):
+            log.info('目标模式Ben会话查看：有待回复组，不点击')
+            return False
+        clicked = self._target_click(Point(target.x, target.y), wait=sc.NAV_WAIT)
+        if not clicked:
+            log.info('目标模式Ben会话查看被暂停/停止阻断，未点击')
+            return False
+        texts: list = []
+        dm_frame = None
+        end_seen = False
+        for attempt in range(2):
+            if attempt > 0:
+                time.sleep(sc.NAV_WAIT)
+            dm_frame = self.screenshot()
+            try:
+                texts = self._ocr_texts(dm_frame, sc.CHAT_AREA)
+            except Exception:
+                texts = []
+            log.info(f'目标模式Ben会话读取：{texts}')
+            self._passive_novelty('dm_read', 'ben dm read', texts, frame=dm_frame)
+            if any(trust_contains(t, self.DM_END_MARKER) for t in texts):
+                end_seen = True
+                break
+        try:
+            if dm_frame is not None:
+                save_debug_image(
+                    cv2.cvtColor(dm_frame, cv2.COLOR_BGR2RGB),
+                    prefix='knock_knock_trust_ben_dm',
+                )
+        except Exception:
+            pass
+        if not end_seen:
+            log.info('目标模式Ben会话未读到结尾标记，不证明缺席')
+            return False
+        for text in texts:
+            for marker in self.DM_APPOINTMENT_MARKERS:
+                if trust_contains(text, marker):
+                    log.info(f'目标模式Ben会话有约会相关文字 {marker}，不证明缺席')
+                    return False
+        log.info('目标模式Ben会话缺席证明成立：DM 完整且无约会卡片')
+        return True
+
+    # ─── 同行任务（quest-only 薄接线）────────────────────────────
+
+    def _quest_settings(self) -> quest_chain.QuestSettings:
+        """读取同行配置；config 缺属性时全部按默认关闭。"""
+        return quest_chain.read_settings(self.config)
+
+    def _quest_ports(self) -> QuestPorts:
+        """构造同行实机端口；pc_alt 只给触控「...」按钮附近。"""
+        touch = sc.WORLD_INFO_TOUCH_POINT
+
+        def pc_alt_for(x: int, y: int) -> bool:
+            # chưa kiểm chứng live, Phase 9
+            return abs(x - touch.x) <= 40 and abs(y - touch.y) <= 40
+
+        return make_quest_ports(
+            screenshot=self.screenshot,
+            ocr=lambda frame, rect=None: self._ocr_results(frame, Rect(*rect) if rect else None),
+            controller=self.ctx.controller,
+            is_stopped=self._trust_input_blocked,
+            make_point=Point,
+            pc_alt_for=pc_alt_for,
+        )
+
+    def _quest_base_dir(self) -> Path:
+        """同行进度/日志目录与信赖进度同目录。"""
+        return self._trust_base_dir()
+
+    def _quest_store(self) -> QuestProgressStore:
+        """构造同行进度仓库（不吞读取错误，节点统一判 load_error）。"""
+        return QuestProgressStore(quest_progress_path(self._quest_base_dir()))
+
+    def _quest_profiles(self, settings: quest_chain.QuestSettings) -> dict[str, QuestProfile]:
+        """随包档案按 character_id 过滤；空过滤 = 全部。"""
+        profiles = load_bundled_profiles()
+        if not settings.character_ids:
+            return profiles
+        # TODO phase-10: quest_allow_imported 的导入档案加载器
+        wanted = set(settings.character_ids)
+        return {
+            event_id: profile
+            for event_id, profile in profiles.items()
+            if profile.character_id in wanted
+        }
+
+    def _quest_stop(self, code: ReasonCode) -> OperationRoundResult:
+        """同行统一停手出口：只记原因和状态，绝不输入。"""
+        self._quest_stop_code = code
+        return self.round_success(status=quest_chain.STATUS_STOP)
+
+    def _trust_input_blocked(self) -> bool:
+        """用户暂停或停止。目标模式下两者都阻断一切输入（pause 不等于可以点）。"""
+        rc = self.ctx.run_context
+        return bool(
+            getattr(rc, 'is_context_stop', False)
+            or getattr(rc, 'is_context_pause', False)
+        )
+
+    def _target_click(self, point: Point, wait: float = 0.0) -> bool:
+        """目标模式点击包装：点击前一刻再核暂停/停止，被阻断则不点。"""
+        if self._trust_input_blocked():
+            return False
+        return self._click(point, wait=wait)
+
+    # ─── 学习模式 / 新奇记录基建（opt-in；默认关时绝不触碰） ─────────────
+
+    LEARN_MAX_CHOICES = 12
+    LEARN_HEADER_AREA = (671, 227, 1100, 330)  # 右pane顶部头区（实机帧：本 741,277）
+
+    def _learn_mode(self) -> bool:
+        """学习模式开关（config 缺失时视为关）。"""
+        try:
+            return bool(getattr(self.config, 'trust_learn_enabled', False))
+        except Exception:
+            return False
+
+    def _clock_mode(self) -> bool:
+        """世界时钟只读检查开关（config 缺失时视为关）。优先级最高。"""
+        try:
+            return bool(getattr(self.config, 'trust_clock_check_enabled', False))
+        except Exception:
+            return False
+
+    def _guarded_mode(self) -> bool:
+        """受守护模式 = ben 目标模式或学习模式。两者都要求正身份/禁输入规则；
+        默认 legacy 模式不受此守卫，动作序列一字不变。"""
+        return self._trust_profile is not None or self._learn_mode()
+
+    def _trust_base_dir(self) -> Path:
+        """信赖/学习/新奇文件所在目录：与 _trust_store 同一推导（测试覆盖或配置文件旁）。"""
+        if self.trust_progress_path is not None:
+            return Path(self.trust_progress_path).parent
+        return Path(getattr(self.config, 'file_path', 'knock_knock_mac.yml')).parent
+
+    def _learn_novelty(self) -> NoveltyLog:
+        """惰性构造被动新奇记录器。文件坏了也不炸（被动降级）。"""
+        log = getattr(self, '_novelty_log', None)
+        if log is None:
+            run_id = getattr(self, '_learn_run_id', None)
+            if run_id is None:
+                import uuid as _uuid
+                run_id = _uuid.uuid4().hex[:8]
+                self._learn_run_id = run_id
+            base = self._trust_base_dir()
+            log = NoveltyLog(base / 'trust_novelty.jsonl', run_id,
+                             frame_saver=self._save_novelty_frame)
+            self._novelty_log = log
+        return log
+
+    def _learn_history(self) -> RouteHistory:
+        """惰性构造路线历史。load_error 时查询降级为空、策略 fail-closed。"""
+        history = getattr(self, '_route_history', None)
+        if history is None:
+            base = self._trust_base_dir()
+            history = RouteHistory(base / 'trust_routes.json')
+            self._route_history = history
+        return history
+
+    def _save_novelty_frame(self, frame, record_id: str) -> str | None:
+        """真实存图器：UID 区（1500,1030,1920,1080）涂黑后存 PNG 到 progress 旁的 novelty/。"""
+        try:
+            base = self._trust_base_dir() / 'novelty'
+            base.mkdir(parents=True, exist_ok=True)
+            out = base / f'{record_id}.png'
+            img = frame.copy()
+            img[1030:1080, 1500:1920] = 0
+            cv2.imwrite(str(out), img)
+            return str(out)
+        except Exception:
+            return None
+
+    def _passive_novelty(self, phase: str, reason: str, labels: list,
+                         frame=None) -> None:
+        """被动新奇钩子：只在 ben/学习开关打开时记；任何异常吞掉；
+        绝不改变返回状态/点击序列。"""
+        try:
+            if not (self.config.ben_trust_enabled or self.config.trust_learn_enabled
+                    or self._clock_mode()):
+                return
+            self._learn_novelty().observe(phase, reason, labels, frame=frame)
+        except Exception as exc:
+            log.warning(f'新奇记录失败（被动，已忽略）：{exc!r}')
+
+    def _learn_header_is_ben(self, items: list) -> bool:
+        """右pane头区里有文字精确等于 Ben 别名（textnorm 归一化相等）。"""
+        x1, y1, x2, y2 = self.LEARN_HEADER_AREA
+        for item in items:
+            cx, cy = item.center.x, item.center.y
+            if x1 <= cx <= x2 and y1 <= cy <= y2:
+                if any(trust_equals(item.data, alias) for alias in BEN.contact_names):
+                    return True
+        return False
+
+    def _target_stop(self, reason: str) -> OperationRoundResult:
+        """目标模式统一停手出口：记原因，零输入。"""
+        self.trust_stop_reason = reason
+        log.info(f'目标模式停手：{reason}')
+        try:
+            frame = self.screenshot()
+            self._passive_novelty('stop', reason,
+                                  self._ocr_texts(frame), frame=frame)
+        except Exception:
+            pass
+        return self.round_success(status='目标停止')
+
+    @node_from(from_name='传送到录像店', status='目标模式')
+    @node_from(from_name='唤出 knock knock', status='目标模式')
+    @operation_node(name='目标-核对日程', screenshot_before_round=False)
+    def target_check_schedule(self) -> OperationRoundResult:
+        """核对玩家打开的日程；只在当前约会已确认时继续赴约。"""
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        assert profile is not None
+        screen0 = self.screenshot()
+        if self._pending_reply_present(screen0):
+            return self._target_stop('pending_invite_dialogue')
+        store = self._trust_store()
+        if store.load_error:
+            return self._target_stop('progress_unreadable')
+
+        raw_frame = self.screenshot()
+        obs = None
+        if self.trust_ports.read_schedule is not None:
+            obs = self.trust_ports.read_schedule(raw_frame)
+        self._trust_entry = None
+        self._trust_key = None
+        if obs is None and self.trust_ports.playcover_ben_route and not self._learn_mode():
+            resumed = self._resume_lumina(raw_frame, store)
+            if resumed is not None:
+                return resumed
+        if obs is None:
+            # 读不出 = 失败关闭；留一张调试图（测试替身帧永不raise）
+            try:
+                if raw_frame is not None:
+                    save_debug_image(
+                        cv2.cvtColor(raw_frame, cv2.COLOR_BGR2RGB),
+                        prefix='knock_knock_trust_schedule_unreadable',
+                    )
+            except Exception:
+                pass
+            from .trust.decisions import ScheduleObservation
+            obs = ScheduleObservation(False, (), False)
+        if not obs.readable or len(obs.entries) > 1:
+            return self._target_stop('schedule_unreadable')
+        if not obs.entries:
+            if not obs.empty_confirmed:
+                return self._target_stop('schedule_unreadable')
+            return self._target_stop('possible_prior_invite' if store.invite_possibly_sent(profile)
+                                     else 'schedule_absent')
+
+        entry = obs.entries[0]
+        labels = [entry.title, entry.character, *(entry.destination or ())]
+        self._passive_novelty('schedule', 'selected_appointment', labels)
+        log.info(f'目标模式已读日程：{labels}')
+        if not any(trust_equals(entry.character, alias) for alias in profile.contact_names):
+            return self._target_stop('schedule_different')
+
+        profiles = {**PROFILES, profile.event_id: profile}
+        routes = [route for route in profiles.values()
+                  if route.character_id == profile.character_id and trust_equals(entry.title, route.title)]
+        if len(routes) != 1:
+            return self._target_stop('schedule_event_unsupported')
+        route = routes[0]
+        if tuple(map(normalize, entry.destination or ())) != tuple(map(normalize, route.destination)):
+            return self._target_stop('schedule_destination_unverified')
+        self._trust_profile = route
+        key = appointment_key(route, entry.date_text, entry.time_text)
+        if key is None and not (self.trust_ports.playcover_ben_route and route is BEN_LUMINA_SQUARE):
+            return self._target_stop('identity_unknown')
+        # Taking over a user-selected item does not identify which invite created it.
+        # Leave unresolved invitation records for the explicit reconciliation flow.
+        progress = store.get(key) if key is not None else None
+        if progress is not None and progress.stage == Stage.COMPLETED:
+            return self._target_stop('already_completed')
+        self._trust_entry = entry
+        self._trust_key = key
+        return self.round_success(status='需赴约')
+
+    def _observe_lumina(self, encounter, frame, items=None):
+        if items is None:
+            items = self._trust_ocr_items(frame)
+        return encounter.observe(frame, items, lambda: self._is_world_screen(frame))
+
+    def _resume_lumina(self, frame, store) -> OperationRoundResult | None:
+        items = self._trust_ocr_items(frame)
+        if self._is_world_screen(frame):
+            if not lumina.tracker_visible(items):
+                return None
+            self._trust_profile = BEN_LUMINA_SQUARE
+            return self.round_success(status='已定位目标')
+        obs = lumina.LuminaEncounter().observe(frame, items, lambda: False)
+        checkpoint = lumina.checkpoint_for(obs)
+        if not checkpoint:
+            return None
+        key = store.resume_encounter(BEN_LUMINA_SQUARE, checkpoint)
+        # The common opening alone cannot bind an undated encounter left by a previous Run.
+        if key is None or (lumina.is_opening(obs) and '|encounter-' in key):
+            return self._target_stop('encounter_resume_unverified')
+        self._trust_profile = BEN_LUMINA_SQUARE
+        self._trust_key = key
+        return self.round_success(status='已到达')
+
+    def _confirm_stable_trust_state(self, read, *, tries: int = 16, same=lambda a, b: a == b):
+        last = None
+        for _ in range(tries):
+            if self._trust_input_blocked():
+                break
+            time.sleep(TRUST_LOOP_WAIT)
+            current = read(self.screenshot())
+            if current is not None and last is not None and same(current, last):
+                return current
+            last = current
+        return None
+
+    def _travel_lumina(self, entry: ScheduleEntry) -> OperationRoundResult:
+        frame = self.screenshot()
+        items = self._trust_ocr_items(frame)
+        selected = self._selected_schedule(items)
+        if selected is None or not selected.readable or selected.entries != (entry,):
+            return self._target_stop('schedule_selection_changed')
+        plane = lumina.schedule_plane(frame, items)
+        if plane is None:
+            return self._target_stop('schedule_plane_unverified')
+        if not self._target_click(Point(*plane)):
+            return self._target_stop('schedule_plane_input_failed')
+
+        def read_go(frame):
+            item = lumina.map_go(self._trust_ocr_items(frame))
+            return (item.x, item.y) if item is not None else None
+
+        go = self._confirm_stable_trust_state(
+            read_go, same=lambda a, b: abs(a[0] - b[0]) <= 6 and abs(a[1] - b[1]) <= 6,
+        )
+        if go is None:
+            return self._target_stop('appointment_map_unverified')
+        if not self._target_click(Point(*go)):
+            return self._target_stop('appointment_go_input_failed')
+        arrived = self._confirm_stable_trust_state(
+            lambda f: True if self._is_world_screen(f)
+            and lumina.arrival_visible(f, self._trust_ocr_items(f)) else None,
+            tries=24,
+        )
+        if arrived is None:
+            return self._target_stop('appointment_arrival_unverified')
+        return self.round_success(status='已定位目标')
+
+    @node_from(from_name='目标-核对日程', status='需赴约')
+    @node_from(from_name='目标-核对邀约结果', status='需赴约')
+    @operation_node(name='目标-前往', screenshot_before_round=False, node_max_retry_times=0)
+    def target_travel(self) -> OperationRoundResult:
+        """Open the selected appointment's map on PlayCover, or use the legacy gated port."""
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        entry = self._trust_entry
+        if profile is None or entry is None:
+            return self._target_stop('identity_unknown')
+        if profile is BEN_LUMINA_SQUARE and self.trust_ports.playcover_ben_route:
+            return self._travel_lumina(entry)
+        key = appointment_key(profile, entry.date_text, entry.time_text)
+        if key is None or key != self._trust_key:
+            return self._target_stop('identity_unknown')
+        gate = self.trust_ports.travel_gate
+        if gate is None or not gate(entry):
+            return self._target_stop('travel_gate_unavailable')
+        if profile.transport_destination is None:
+            return self._target_stop('transport_destination_unverified')
+        op = Transport(self.ctx, *profile.transport_destination)
+        result = op.execute()
+        # Transport.execute() 返回 OperationResult（.success）；失败绝不重试不补输入
+        if getattr(result, 'success', False) is True:
+            return self.round_success(status='已到达')
+        return self._target_stop('transport_failed')
+
+    @node_from(from_name='目标-前往', status='已定位目标')
+    @node_from(from_name='目标-核对日程', status='已定位目标')
+    @operation_node(name='目标-互动', screenshot_before_round=False, node_max_retry_times=0)
+    def target_meet_lumina(self) -> OperationRoundResult:
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        if self._trust_profile is not BEN_LUMINA_SQUARE or not self.trust_ports.playcover_ben_route:
+            return self._target_stop('encounter_route_unverified')
+        frame = self.screenshot()
+        if not self._is_world_screen(frame):
+            return self._target_stop('appointment_world_unverified')
+        items = self._trust_ocr_items(frame)
+        if not lumina.tracker_visible(items):
+            return self._target_stop('appointment_tracker_missing')
+        point = lumina.interact_point(frame, items)
+        if point is None:
+            return self._target_stop('approach_ben_required')
+        if not self._target_click(Point(*point)):
+            return self._target_stop('ben_interaction_input_failed')
+        encounter = lumina.LuminaEncounter()
+
+        def opening_checkpoint(frame):
+            obs = self._observe_lumina(encounter, frame)
+            return lumina.checkpoint_for(obs) if lumina.is_opening(obs) else None
+
+        checkpoint = self._confirm_stable_trust_state(opening_checkpoint)
+        if checkpoint is None:
+            return self._target_stop('ben_interaction_unconfirmed')
+        try:
+            self._trust_key = self._trust_store().begin_encounter(
+                BEN_LUMINA_SQUARE, checkpoint, self._trust_key,
+            )
+        except ProgressUnreadable:
+            return self._target_stop('progress_unreadable')
+        return self.round_success(status='已到达')
+
+    @node_from(from_name='目标-前往', status='已到达')
+    @node_from(from_name='目标-互动', status='已到达')
+    @node_from(from_name='目标-核对日程', status='已到达')
+    @operation_node(name='目标-赴约对话', screenshot_before_round=False, node_max_retry_times=0)
+    def target_encounter(self) -> OperationRoundResult:
+        """赴约对话循环：全部观察/点击能力走注入端口，缺证据即停手零输入。"""
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        key = self._trust_key
+        if profile is None or key is None:
+            return self._target_stop('identity_unknown')
+        if not profile.steps and not profile.terminal_anchors:
+            return self._target_stop('encounter_route_unverified')
+        store = self._trust_store()
+        ports = self.trust_ports
+        live = profile is BEN_LUMINA_SQUARE and ports.playcover_ben_route
+        encounter = lumina.LuminaEncounter() if live else None
+        last_observation = None
+
+        def observe():
+            nonlocal last_observation
+            frame = self.screenshot()
+            if encounter is not None:
+                last_observation = self._observe_lumina(encounter, frame)
+                return last_observation
+            return observe_encounter(
+                self.ctx.ocr_service, frame,
+                ports.encounter_regions, ports.screen_recognizer,
+            )
+
+        def advance_point():
+            return encounter.advance_point if encounter is not None else ports.advance_point
+
+        def act(decision) -> bool | None:
+            if live:
+                store.checkpoint_encounter(key, '')
+            if decision.action == EncounterAction.CLICK_OPTION and decision.target is not None:
+                clicked = self._target_click(Point(decision.target.x, decision.target.y),
+                                             wait=0 if live else 0.5)
+            else:
+                point = advance_point()
+                clicked = point is not None and self._target_click(Point(*point), wait=0 if live else 0.5)
+                if clicked and encounter is not None:
+                    encounter.note_advance(last_observation)
+            return clicked if live else None
+
+        def act_allowed(decision):
+            if self._trust_input_blocked():
+                return 'paused_or_stopped'
+            if decision.action == EncounterAction.ADVANCE and advance_point() is None:
+                return 'advance_point_unavailable'
+            return None
+
+        initial = observe() if live else None
+        if initial is not None:
+            checkpoint = lumina.checkpoint_for(initial)
+            if store.resume_encounter(profile, checkpoint) != key:
+                return self._target_stop('encounter_resume_unverified')
+
+        runner = EncounterRunner(
+            observe=observe,
+            act=act,
+            store=store,
+            profile=profile,
+            key=key,
+            is_stopped=self._trust_input_blocked,
+            wait=lambda: time.sleep(TRUST_LOOP_WAIT),
+            act_allowed=act_allowed,
+            max_steps=240 if live else 60,
+            max_ack_reads=16 if live else 4,
+            on_ack=(lambda obs, answered: store.checkpoint_encounter(
+                key, lumina.checkpoint_for(obs), answered,
+            )) if live else None,
+        )
+        result = runner.run(initial)
+        if result.status == 'completed':
+            self.trust_completed += 1
+            return self.round_success(status='赴约完成')
+        return self._target_stop(result.reason)
+
+    @node_from(from_name='挑选代理人', status='目标已选中')
+    @operation_node(name='目标-点击邀约', screenshot_before_round=False,
+                    node_max_retry_times=6)
+    def target_click_invite(self) -> OperationRoundResult:
+        """点 Ben 卡片的「邀约」：双重核对不过 / 次数不明 / 时段无效 => 零点击。"""
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        assert profile is not None
+        screen0 = self.screenshot()
+        if self._pending_reply_present(screen0):
+            return self._target_stop('pending_invite_dialogue')
+        store = self._trust_store()
+        if store.load_error:
+            return self._target_stop('progress_unreadable')
+
+        screen = self.screenshot()
+        remain = self._read_remain(screen)
+        card_texts = self._ocr_texts(screen, sc.CARD_NAME_AREA)
+        row = OcrItem(self.current_agent, 0, 0)
+        start = decide_start(
+            profile, ScheduleState.ABSENT, remain, None,
+            store.invite_possibly_sent(profile),
+        )
+        final = decide_invite(profile, start, row, card_texts)
+        from .trust.decisions import StartAction
+
+        period = self.config.ben_trust_period
+        if final.action == StartAction.INVITE and period == '':
+            return self._target_stop('period_not_configured')
+        if final.action != StartAction.INVITE:
+            return self._target_stop(final.reason)
+
+        if self.invite_attempts >= self.config.max_invite_attempts:
+            return self._target_stop('max_attempts')
+
+        # 下游闸门不齐就不开始这段不可逆的私信：日程读取 + 时段证据（有效时段已在前面核）
+        if (self.trust_ports.read_schedule is None
+                or self.trust_ports.period_buttons is None):
+            return self._target_stop('invite_gates_unavailable')
+
+        # 邀约按钮只认按钮区里唯一一条文字证据：无兜底坐标、无卡片区域 substring 逃生门
+        invite_hits = [
+            item for item in self._ocr_results(screen, sc.INVITE_BTN_AREA)
+            if trust_contains(item.data, sc.KEYWORD_INVITE)
+        ]
+        if len(invite_hits) != 1:
+            return self._target_stop('invite_button_not_evidenced')
+        invite_point = invite_hits[0].center
+
+        # 先落 pending 标记再点击：点击后任何异常都不能重发
+        try:
+            store.mark_invite_unconfirmed(profile)
+        except ProgressUnreadable:
+            return self._target_stop('progress_unreadable')
+
+        self.invite_attempts += 1
+        if not self._target_click(invite_point, wait=sc.INVITE_WAIT):
+            return self._target_stop('paused_or_stopped')
+        screen = self.screenshot()
+
+        if self._is_invite_exhausted_dialog(screen):
+            self._dismiss_invite_exhausted()
+            # 弹窗证明邀约根本没发出去，清掉 pending
+            try:
+                store.clear_pending(profile)
+            except ProgressUnreadable:
+                pass
+            return self._target_stop('no_quota')
+
+        if self._has_any_trust_dialog(screen):
+            # 目标模式绝不点确认（无视 continue_after_trust_full）
+            if self._trust_input_blocked():
+                return self._target_stop('paused_or_stopped')
+            self._click_dialog_button(
+                sc.KEYWORD_CANCEL, sc.TRUST_CANCEL_POINT, sc.CANCEL_WAIT,
+            )
+            try:
+                store.clear_pending(profile)
+            except ProgressUnreadable:
+                pass
+            return self._target_stop('trust_dialog')
+
+        if self._has_text(screen, sc.KEYWORD_REPLY, sc.CHAT_AREA, percent=0.8):
+            return self.round_success(status='目标已进对话')
+
+        return self.round_retry('点邀约未进对话，重试', wait=1)
+
+    @node_from(from_name='目标-点击邀约', status='目标已进对话')
+    @operation_node(name='目标-选邀约回复', screenshot_before_round=False,
+                    node_max_retry_times=6)
+    def target_choose_reply(self) -> OperationRoundResult:
+        """点邀约回复锚点所在的那根白色选项条。
+
+        只认「锚点文字落在检测到的选项条内部」这一条证据链：普通对话流里的
+        同样文字不算数；两根以上条含锚点 = 歧义停手。绝不按位置/最上面那根猜。
+        点过一次就绝不重点：retry 重入只复看画面，没验收就停 'reply_unacknowledged'。
+        """
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        assert profile is not None
+        screen = self.screenshot()
+
+        if self._trust_reply_clicked:
+            # 已点过：绝不重点，只看验收证据
+            if self._has_text(screen, sc.KEYWORD_SCHEDULE_DONE, sc.CHAT_AREA, percent=0.8):
+                return self.round_success(status='目标选时段')
+            if self.node_retry_times >= 5:
+                return self._target_stop('reply_unacknowledged')
+            return self.round_retry('回复已点未验收，复看', wait=1)
+
+        bars = self._find_option_bars(screen)
+        ocr_items = self._ocr_results(screen, sc.CHAT_AREA)
+        hits: list[tuple[int, int, int, int]] = []
+        for bar in bars:
+            x1, y1, x2, y2 = bar
+            inside = [
+                item for item in ocr_items
+                if x1 <= item.center.x <= x2 and y1 <= item.center.y <= y2
+            ]
+            if any(trust_contains(item.data, profile.invite_anchor) for item in inside):
+                hits.append(bar)
+        if len(hits) != 1:
+            # REPLY 已渲染出选项条但目标锚点不在 => 绝不是可点的步骤。
+            # 「在哪见面」是目的地步骤的提问证据（单帧观察，见 docs）；
+            # 其余开场/措辞步骤一律不自主点击 —— 中性步骤由 probe 驱动过，
+            # 插件没有它们的标定。
+            reply_visible = self._has_text(screen, sc.KEYWORD_REPLY, sc.CHAT_AREA, percent=0.8)
+            if reply_visible and len(bars) >= 1:
+                dm_texts = self._ocr_texts(screen, sc.CHAT_AREA)
+                if any(trust_contains(t, '在哪见面') for t in dm_texts):
+                    return self._target_stop('destination_option_absent')
+                return self._target_stop('invite_step_not_evidenced')
+            if self.node_retry_times >= 5:
+                return self._target_stop('invite_reply_not_evidenced')
+            return self.round_retry('邀约回复锚点未在唯一选项条内', wait=1)
+
+        bar = hits[0]
+        center = Point((bar[0] + bar[2]) // 2, (bar[1] + bar[3]) // 2)
+        # 旗帜在点击**之前**落下：任何中断都不允许重发这条不可逆回复
+        self._trust_reply_clicked = True
+        if not self._target_click(center, wait=sc.DIALOG_WAIT):
+            return self._target_stop('paused_or_stopped')
+
+        after = self.screenshot()
+        if self._has_text(after, sc.KEYWORD_INVITE_START, sc.CHAT_AREA, percent=0.8):
+            return self._target_stop('unexpected_flow')
+        if self._has_text(after, sc.KEYWORD_SCHEDULE_DONE, sc.CHAT_AREA, percent=0.8):
+            return self.round_success(status='目标选时段')
+        if self.node_retry_times >= 5:
+            return self._target_stop('reply_unacknowledged')
+        return self.round_retry('点回复后时段面板未出现', wait=1)
+
+    @node_from(from_name='目标-选邀约回复', status='目标选时段')
+    @operation_node(name='目标-选时段', screenshot_before_round=False,
+                    node_max_retry_times=4)
+    def target_choose_period(self) -> OperationRoundResult:
+        """点配置的那个时段按钮，一次；然后用按钮选中态验收。
+
+        按钮证据全部来自注入端口 `period_buttons`（文字+位置+选中态）——
+        端口 None（实机默认）= 零点击。绝不点四个固定坐标、绝不全点、
+        绝不按 OCR 文字位置猜。
+        """
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        period = self.config.ben_trust_period
+        if period == '':
+            return self._target_stop('period_not_configured')
+        port = self.trust_ports.period_buttons
+        if port is None:
+            return self._target_stop('period_not_evidenced')
+
+        from .trust.ports import PeriodState
+        from .trust.textnorm import equals as norm_eq
+
+        def read_buttons():
+            return port(self.screenshot()) or []
+
+        buttons = read_buttons()
+        hits = [b for b in buttons if norm_eq(b.label, period)]
+        if len(hits) != 1:
+            return self._target_stop('period_not_evidenced')
+        target = hits[0]
+
+        # 首读就有别的按钮处于选中态 = 证据冲突，绝不点（单选面板不该是这样）
+        if target.state != PeriodState.SELECTED and any(
+            b.state == PeriodState.SELECTED and not norm_eq(b.label, period) for b in buttons
+        ):
+            return self._target_stop('period_selected_unverified')
+
+        if target.state == PeriodState.DISABLED:
+            return self._target_stop('period_disabled')
+
+        if target.state == PeriodState.ENABLED:
+            if not self._target_click(Point(target.x, target.y), wait=sc.PERIOD_WAIT):
+                return self._target_stop('paused_or_stopped')
+            # 点完只复看，绝不重点
+            for _ in range(3):
+                buttons = read_buttons()
+                hits = [b for b in buttons if norm_eq(b.label, period)]
+                if len(hits) == 1 and hits[0].state == PeriodState.SELECTED:
+                    break
+            else:
+                buttons = read_buttons()
+                hits = [b for b in buttons if norm_eq(b.label, period)]
+
+        # 验收：恰好它一个 SELECTED，且没有其他 SELECTED
+        selected = [b for b in buttons if b.state == PeriodState.SELECTED]
+        hits = [b for b in buttons if norm_eq(b.label, period)]
+        if (len(hits) == 1 and hits[0].state == PeriodState.SELECTED
+                and len(selected) == 1):
+            self._trust_period_verified = True
+            return self.round_success(status='目标加入日程')
+        return self._target_stop('period_selected_unverified')
+
+    @node_from(from_name='目标-选时段', status='目标加入日程')
+    @operation_node(name='目标-加入日程', screenshot_before_round=False,
+                    node_max_retry_times=4)
+    def target_add_schedule(self) -> OperationRoundResult:
+        """点「加入日程」并画面验收。计数不在这里 —— 在「目标-核对邀约结果」。
+
+        进入前必须有「目标-选时段」的选中验收（旗帜）；按钮只认会话区里唯一一条
+        文字证据，无兜底坐标；验收=[待办]+标题可见且按钮消失。
+        """
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        assert profile is not None
+        if not self._trust_period_verified:
+            return self._target_stop('period_selected_unverified')
+        screen = self.screenshot()
+        hits = [
+            item for item in self._ocr_results(screen, sc.CHAT_AREA)
+            if trust_contains(item.data, sc.KEYWORD_SCHEDULE_DONE)
+        ]
+        if len(hits) != 1:
+            if self.node_retry_times >= 3:
+                return self._target_stop('schedule_button_not_evidenced')
+            return self.round_retry('加入日程按钮不唯一', wait=1)
+        if not self._target_click(hits[0].center, wait=sc.SCHEDULE_WAIT):
+            return self._target_stop('paused_or_stopped')
+
+        after = self.screenshot()
+        still_there = self._has_text(after, sc.KEYWORD_SCHEDULE_DONE, sc.CHAT_AREA, percent=0.8)
+        pending_seen = self._has_text(after, sc.KEYWORD_PENDING, percent=0.85)
+        title_seen = any(
+            trust_contains(text, profile.title)
+            for text in self._ocr_texts(after, sc.CHAT_AREA)
+        )
+        if not still_there and pending_seen and title_seen:
+            # 验收通过；计数留给日程页核对（防止画面误验收导致的虚计）
+            return self.round_success(status='目标已加入')
+        return self._target_stop('schedule_not_verified')
+
+    @node_from(from_name='目标-加入日程', status='目标已加入')
+    @operation_node(name='目标-核对邀约结果', screenshot_before_round=False)
+    def target_reconcile(self) -> OperationRoundResult:
+        """在日程页核对邀约结果，核对通过才计数。本节点自身零点击（导航走端口）。
+
+        计数条件全部满足才加一：恰好一条「联系人整名相等+标题包含」的日程、
+        日期/时间非空、身份 key 可构造、时间与配置时段一致。重复核对同 key 不加。
+        """
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        profile = self._trust_profile
+        assert profile is not None
+        screen0 = self.screenshot()
+        if self._pending_reply_present(screen0):
+            return self._target_stop('pending_invite_dialogue')
+        store = self._trust_store()
+        if store.load_error:
+            return self._target_stop('progress_unreadable')
+        ports = self.trust_ports
+
+        if ports.open_schedule is not None:
+            ports.open_schedule()
+        obs = None
+        if ports.read_schedule is not None:
+            obs = ports.read_schedule(self.screenshot())
+        if obs is None or not obs.readable:
+            return self._target_stop('reconcile_unreadable')
+
+        matches = [
+            e for e in obs.entries
+            if any(trust_equals(e.character, a) for a in profile.contact_names)
+            and trust_contains(e.title, profile.title)
+        ]
+        if len(matches) != 1:
+            return self._target_stop('reconcile_ambiguous')
+        entry = matches[0]
+        key = appointment_key(profile, entry.date_text, entry.time_text)
+        if key is None:
+            return self._target_stop('reconcile_identity_missing')
+        if (not trust_equals(entry.title, profile.title)
+                or tuple(map(normalize, entry.destination or ())) != tuple(map(normalize, profile.destination))):
+            return self._target_stop('schedule_destination_unverified')
+        period = self.config.ben_trust_period
+        if period == '' or not trust_contains(entry.time_text, period):
+            return self._target_stop('reconcile_wrong_time')
+
+        rec = store.get(key)
+        already = rec is not None and rec.stage in (
+            Stage.SCHEDULED, Stage.IN_ENCOUNTER, Stage.COMPLETED,
+        )
+        if not already:
+            try:
+                store.put(AppointmentRecord(
+                    key=key,
+                    character_id=profile.character_id,
+                    event_id=profile.event_id,
+                    slot_text=entry.time_text,
+                    stage=Stage.SCHEDULED,
+                    answered_steps=0,
+                ))
+            except ProgressUnreadable:
+                return self._target_stop('progress_unreadable')
+            self.invite_done += 1
+            self.trust_invites_sent += 1
+        try:
+            store.clear_pending(profile)
+        except ProgressUnreadable:
+            return self._target_stop('progress_unreadable')
+
+        self._trust_entry = entry
+        self._trust_key = key
+        gate = ports.travel_gate
+        if gate is not None and gate(entry):
+            return self.round_success(status='需赴约')
+        return self._target_stop('invited_not_due')
+
+    @node_from(from_name='目标-核对日程', status='需邀约')
+    @operation_node(name='目标-确认在列表', screenshot_before_round=False,
+                    node_max_retry_times=3)
+    def target_ensure_on_list(self) -> OperationRoundResult:
+        """目标模式的列表确认：绝不清理无关 DM，绝不用 CLOSE 兜底。"""
+        if self._trust_input_blocked():
+            return self._target_stop('paused_or_stopped')
+        screen = self.screenshot()
+        if self._is_on_contact_list(screen):
+            return self.round_success(status='目标在列表')
+        # 别人的过期 DM 不归目标模式管，不清理；实机证据（2026-11-28）：会话 tab 带红色
+        # 感叹号徽标时联系人 tab 照样能切过去，所以不再因徽标停手，而是真切一次 tab
+        # 再用「剩余邀约」文字验证；切不过去才停手（零清理输入）。
+        self._back_to_contact_list()
+        if self._is_on_contact_list(self.screenshot()):
+            return self.round_success(status='目标在列表')
+        return self._target_stop('not_on_contact_list')
+
+    @node_from(from_name='目标-核对日程', status='目标停止')
+    @node_from(from_name='传送到录像店', status='目标停止')
+    @node_from(from_name='唤出 knock knock', status='目标停止')
+    @node_from(from_name='目标-确认在列表', status='目标停止')
+    @node_from(from_name='目标-前往', status='目标停止')
+    @node_from(from_name='目标-互动', status='目标停止')
+    @node_from(from_name='目标-赴约对话', status='目标停止')
+    @node_from(from_name='目标-赴约对话', status='赴约完成')
+    @node_from(from_name='目标-点击邀约', status='目标停止')
+    @node_from(from_name='目标-选邀约回复', status='目标停止')
+    @node_from(from_name='目标-选时段', status='目标停止')
+    @node_from(from_name='目标-加入日程', status='目标停止')
+    @node_from(from_name='目标-核对邀约结果', status='目标停止')
+    @node_from(from_name='挑选代理人', status='目标停止')
+    @operation_node(name='目标-结束', screenshot_before_round=False)
+    def target_finish(self) -> OperationRoundResult:
+        """目标模式终态：零输入（不点关闭、不点取消），只汇报。"""
+        message = (
+            f'目标模式结束：邀约发出 {self.trust_invites_sent} 次，'
+            f'赴约完成 {self.trust_completed} 次'
+        )
+        if self.trust_stop_reason:
+            message += f'，停手原因 {self.trust_stop_reason}'
+        log.info(message)
+        return self.round_success(message)
+
+
+
+    # ─── 学习模式节点（opt-in；trust_learn_enabled 关时永远不会进入） ─────
+
+    def _learn_stop(self, reason: str) -> OperationRoundResult:
+        """学习模式停手出口：记原因，零输入，进 学习-结束。"""
+        self.trust_stop_reason = reason
+        log.info(f'学习模式停手：{reason}')
+        try:
+            frame = self.screenshot()
+            self._passive_novelty('learn_stop', reason,
+                                  self._ocr_texts(frame), frame=frame)
+        except Exception:
+            pass
+        return self.round_success(status='学习停止')
+
+    DM_HISTORY_DIVIDER = '历史消息'
+
+    def _learn_dm_context(self, screen, bars):
+        """从 OCR + 选项条构造 DM 上下文（best effort，实机单帧标定）：
+
+        prompt = REPLY 标签以上、头区以下的会话区文字（多气泡拼接，空格连接）；
+        options = 唯一落在白色选项条内部的文字。文字在条外/条内多义 => None。
+        """
+        ocr_items = self._ocr_results(screen, sc.CHAT_AREA)
+        reply_y = None
+        for item in ocr_items:
+            if item.data.strip() == 'REPLY':
+                reply_y = item.center.y
+                break
+        x1, y1, x2, y2 = self.LEARN_HEADER_AREA
+        # 历史消息分隔线（实机 2026-11-29 新开场 DM：分隔线以上是旧会话，不是新提示）：
+        # 唯一识别且在头区与 REPLY 之间 => prompt 只取分隔线之后；多个/落在 REPLY 之后 => 歧义不猜；
+        # 没有分隔线 => 原行为（普通未分隔 prompt 不变）。分隔线之后没有文字 = 无新提示的开场（prompt 为空）。
+        dividers = [i for i in ocr_items if trust_equals(i.data, self.DM_HISTORY_DIVIDER)
+                    and i.center.y > y2]
+        if len(dividers) > 1:
+            return None, None
+        divider_y = None
+        if dividers:
+            divider_y = dividers[0].center.y
+            if reply_y is not None and divider_y >= reply_y:
+                return None, None
+        prompt_parts = []
+        for item in sorted(ocr_items, key=lambda i: (i.center.y, i.center.x)):
+            cx, cy = item.center.x, item.center.y
+            if cy <= y2:  # 头区及以上不算
+                continue
+            if divider_y is not None and cy <= divider_y:  # 分隔线及以上（旧会话）不算
+                continue
+            if reply_y is not None and cy >= reply_y:
+                continue
+            if item.data.strip() in ('REPLY', ''):
+                continue
+            prompt_parts.append(item.data)
+        prompt = ' '.join(prompt_parts)
+        options: list[str] = []
+        for bar in bars:
+            bx1, by1, bx2, by2 = bar
+            inside = [
+                item.data for item in ocr_items
+                if bx1 <= item.center.x <= bx2 and by1 <= item.center.y <= by2
+            ]
+            if len(inside) != 1:
+                return None, None  # 条内文字不唯一 => 不可解析
+            options.append(inside[0])
+        return prompt, options
+
+    LEARN_CARD_TITLE_Y = (440, 580)   # 约会卡标题带（real 帧：猫与狗与邦布与熊 y512）
+    LEARN_PERIODS = ('上午', '下午', '夜晚')  # 凌晨 实机灰置带图钉 = 不可选，绝不点
+
+    def _read_schedule_card(self, screen, items: list) -> dict | None:
+        """正向识别约会日程卡（real 帧 2026-11-28 标定）。任一条件不符 => None。
+
+        需要全中：在 knock knock + Ben 头区精确 + 无 REPLY 卡 + 标题带唯一文字
+        + 上午/下午/夜晚 各恰好一次 + 加入日程 恰好一次 + 无 开始邀约同行/查看日程。
+        """
+        if not self._in_knock_knock(screen):
+            return None
+        if self._pending_reply_present(screen):
+            return None
+        if not self._learn_header_is_ben(items):
+            return None
+        chat = self._ocr_results(screen, sc.CHAT_AREA)
+        texts = [i.data for i in chat]
+        for banned in ('开始邀约同行', '查看日程'):
+            if any(banned in t for t in texts):
+                return None
+        y1, y2 = self.LEARN_CARD_TITLE_Y
+        noise = ('上午', '下午', '夜晚', '凌晨', '加入日程', '以上为最新', 'REPLY')
+        titles = [
+            i for i in chat
+            if y1 <= i.center.y <= y2
+            and not any(n in i.data for n in noise)
+            and len(i.data.strip()) >= 2
+        ]
+        if len(titles) != 1:
+            return None
+        periods: dict = {}
+        for label in self.LEARN_PERIODS:
+            hits = [i for i in chat if i.data.strip() == label]
+            if len(hits) != 1:
+                return None
+            periods[label] = (hits[0].center.x, hits[0].center.y)
+        join = [i for i in chat if '加入日程' in i.data]
+        if len(join) != 1:
+            return None
+        return {
+            'title': titles[0].data.strip(),
+            'periods': periods,
+            'join': (join[0].center.x, join[0].center.y),
+        }
+
+    def _read_scheduled_card(self, screen, items: list) -> dict | None:
+        """正向识别"已排期"约会卡（real 帧 p4_09 2026-11-28）。任一不符 => None。
+
+        需要全中：在 knock knock + Ben 头区精确 + 无 REPLY + 标题带唯一文字
+        + 查看日程 恰好一次、在标题正下方窗口内（title.y+30..+200、x±250）
+        + 无任何 加入日程/开始邀约同行/时段标签 + 无确认框类文字。
+        """
+        if not self._in_knock_knock(screen):
+            return None
+        if self._pending_reply_present(screen):
+            return None
+        if not self._learn_header_is_ben(items):
+            return None
+        chat = self._ocr_results(screen, sc.CHAT_AREA)
+        texts = [i.data for i in chat]
+        for banned in ('加入日程', '开始邀约同行', '上午', '下午', '夜晚', '凌晨'):
+            if any(t.strip() == banned or banned in t for t in texts):
+                return None
+        for confirm in ('确定', '取消', '是否'):
+            if any(t.strip() == confirm for t in texts):
+                return None
+        y1, y2 = self.LEARN_CARD_TITLE_Y
+        noise = ('查看日程', '以上为最新', 'REPLY')
+        titles = [
+            i for i in chat
+            if y1 <= i.center.y <= y2
+            and not any(n in i.data for n in noise)
+            and len(i.data.strip()) >= 2
+        ]
+        if len(titles) != 1:
+            return None
+        title_item = titles[0]
+        tx, ty = title_item.center.x, title_item.center.y
+        views = [
+            i for i in chat
+            if '查看日程' in i.data
+            and ty + 30 <= i.center.y <= ty + 200
+            and abs(i.center.x - tx) <= 250
+        ]
+        if len(views) != 1:
+            return None
+        return {
+            'title': title_item.data.strip(),
+            'view': (views[0].center.x, views[0].center.y),
+        }
+
+    @staticmethod
+    def _region_pixels(frame, cx: int, cy: int, x_half: int,
+                       y_top_off: int, y_bot_off: int):
+        x1 = max(0, cx - x_half)
+        x2 = min(frame.shape[1], cx + x_half)
+        y1 = max(0, cy + y_top_off)
+        y2 = min(frame.shape[0], cy + y_bot_off)
+        if x2 <= x1 or y2 <= y1:
+            return None
+        return frame[y1:y2, x1:x2]
+
+    @classmethod
+    def _region_metrics(cls, frame, cx: int, cy: int, x_half: int,
+                        y_top_off: int, y_bot_off: int) -> dict:
+        """区域像素统计：mean BGR + mean 亮度。 black frame => 全零，仍是数字。"""
+        try:
+            region = cls._region_pixels(frame, cx, cy, x_half, y_top_off, y_bot_off)
+            if region is None:
+                return {}
+            arr = region.astype(np.float64)
+            mean_bgr = arr.mean(axis=(0, 1))
+            return {
+                'mean_b': round(float(mean_bgr[0]), 2),
+                'mean_g': round(float(mean_bgr[1]), 2),
+                'mean_r': round(float(mean_bgr[2]), 2),
+                'mean_brightness': round(float(arr.mean()), 2),
+            }
+        except Exception:
+            return {}
+
+    def _card_metrics(self, frame, card: dict) -> dict:
+        """每个时段按钮区 + 加入日程条区的像素统计（点击前/后的视觉证据）。
+
+        时段带 selected_frac（黄绿高亮占比）；加入日程带 join_max/join_frac150。
+        """
+        metrics = {}
+        for label, (cx, cy) in card['periods'].items():
+            m = self._region_metrics(frame, cx, cy, 80, -125, 25)
+            region = self._region_pixels(frame, cx, cy, 80, -125, 25)
+            if region is not None:
+                m['selected_frac'] = round(yellow_green_fraction(region), 4)
+            metrics[label] = m
+        jx, jy = card['join']
+        jm = self._region_metrics(frame, jx, jy, 200, -35, 35)
+        jregion = self._region_pixels(frame, jx, jy, 200, -35, 35)
+        if jregion is not None:
+            jmax, jfrac = join_gray_stats(jregion)
+            jm['join_max'] = round(jmax, 1)
+            jm['join_frac150'] = round(jfrac, 4)
+        metrics['加入日程'] = jm
+        return metrics
+
+    @staticmethod
+    def _card_selection_state(metrics: dict) -> dict:
+        """每个时段 selected/unselected/ambiguous（无 metrics => ambiguous）。"""
+        out = {}
+        for label in ('上午', '下午', '夜晚'):
+            frac = (metrics.get(label) or {}).get('selected_frac')
+            out[label] = classify_selected(frac) if isinstance(frac, (int, float)) else 'ambiguous'
+        return out
+
+    @staticmethod
+    def _join_state(metrics: dict) -> str:
+        jm = metrics.get('加入日程') or {}
+        jmax = jm.get('join_max')
+        jfrac = jm.get('join_frac150')
+        if not isinstance(jmax, (int, float)) or not isinstance(jfrac, (int, float)):
+            return 'ambiguous'
+        return classify_join_enabled(jmax, jfrac)
+
+    @node_from(from_name='唤出 knock knock', status='学习模式')
+    @operation_node(name='学习-回复循环', screenshot_before_round=False,
+                    node_max_retry_times=40)
+    def learn_reply_loop(self) -> OperationRoundResult:
+        """Ben 待回复 DM 里的学习循环：每次执行至多一个剧情选择。
+
+        铁律：新奇记录先于一切输入；意图在点击前持久化；确认不到转移就
+        让意图停在 pending，重试/重启零点击；绝不邀约/赴约/点日程。
+        """
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        labels = self._ocr_texts(screen)
+
+        in_kk = self._in_knock_knock(screen)
+        reply_present = self._pending_reply_present(screen)
+        if in_kk and not reply_present:
+            # REPLY 卡消失不等于对话走完：Ben 下一条消息/REPLY 卡可能延迟出现。
+            # 有界 settle：连续 K=4 次 fresh 读（retry wait>=1.5s）正向身份无卡才算完；
+            # 身份丢了 => 停。全程零输入。
+            if not self._learn_header_is_ben(items):
+                return self._learn_stop('learn_identity_unknown')
+            self._learn_novelty().observe(
+                'dm_settling', 'waiting for next DM state',
+                [t for t in labels if 'uid' not in t.casefold()], frame=screen)
+            self._learn_settle_count += 1
+            if self._learn_settle_count < 4:
+                return self.round_retry('学习收尾确认', wait=1.6)
+            novelty = self._learn_novelty()
+            novelty.observe('dm_finished', 'reply card gone after settle', labels, frame=screen)
+            evidence_labels = [
+                t for t in labels
+                if any(k in t for k in ('加入日程', '查看日程', '开始邀约同行', '[待办]', '【待办】'))
+            ]
+            if evidence_labels:
+                log.info(f'学习模式只读观察到日程相关文字：{evidence_labels}')
+            # 正向日程卡 => 进 学习-选时段；已排期卡 => 学习-查看日程；其余只读收尾
+            if self._read_schedule_card(screen, items) is not None:
+                return self.round_success(status='学习日程卡')
+            if self._read_scheduled_card(screen, items) is not None:
+                return self.round_success(status='学习已排期')
+            if self._read_cleanup_done(screen, items) is not None:
+                return self.round_success(status='学习旧信已处理')
+            return self.round_success(status='学习完成')
+        if reply_present:
+            self._learn_settle_count = 0  # REPLY 再现 => 收尾计数清零
+
+        positive = (
+            in_kk and reply_present and self._learn_header_is_ben(items)
+        )
+        if not positive:
+            self._passive_novelty('unknown', 'learn identity failed', labels, frame=screen)
+            return self._learn_stop('learn_identity_unknown')
+
+        count = getattr(self, '_learn_choices_made', 0)
+        if count >= self.LEARN_MAX_CHOICES:
+            return self._learn_stop('learn_budget')
+
+        # 新奇记录先于一切输入
+        novelty = self._learn_novelty()
+        novelty.observe('dm_reply_pending', 'ben reply pending', labels, frame=screen)
+
+        # 未了结意图 => 零点击（绝不重发）
+        history = self._learn_history()
+        if history.unacknowledged_intents(BEN.character_id):
+            return self._learn_stop('unacknowledged_intent')
+
+        bars = self._find_option_bars(screen)
+        prompt, option_labels = self._learn_dm_context(screen, bars)
+        if prompt is None or not option_labels or len(option_labels) != len(bars):
+            return self._learn_stop('learn_options_unresolved')
+
+        ctx = make_context(BEN.character_id, 'dm', None, 'dm_reply_pending',
+                           prompt, option_labels)
+        story_options = []
+        for label, bar in zip(option_labels, bars):
+            center = Point((bar[0] + bar[2]) // 2, (bar[1] + bar[3]) // 2)
+            story_options.append(StoryOption(label=label, point=center, is_story_reply=True))
+        choice = choose_reply(history, ctx, story_options, goal_event_id=None)
+        if choice.label is None:
+            return self._learn_stop(f'learn_policy_{choice.reason}')
+
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            import uuid as _uuid
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+
+        try:
+            intent_id = history.begin_choice(
+                ctx, option_labels, choice.label, trace_id,
+                evidence_ref=None, provenance='learn_policy')
+        except Exception as exc:
+            log.warning(f'学习模式意图持久化失败，零输入：{exc}')
+            return self._learn_stop('history_unwritable')
+
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        if not self._target_click(choice.point, wait=sc.DIALOG_WAIT):
+            return self._learn_stop('paused_or_stopped')
+        self._learn_choices_made = count + 1
+
+        # 转移确认：正向身份 + 上下文已变化（旧选项不再全部在）
+        def _moved_on(frame) -> bool:
+            if self._trust_input_blocked():
+                return False
+            if not self._in_knock_knock(frame):
+                return False
+            new_labels = self._ocr_texts(frame, sc.CHAT_AREA)
+            normed_new = {normalize(t) for t in new_labels}
+            old_normed = {normalize(t) for t in option_labels}
+            return not old_normed.issubset(normed_new)
+
+        if not self._confirm_transition(_moved_on):
+            # 意图保持 pending；重试/重启看到 pending => 零点击
+            return self._learn_stop('learn_click_unacknowledged')
+
+        after = self.screenshot()
+        after_bars = self._find_option_bars(after)
+        next_prompt, next_options = self._learn_dm_context(after, after_bars)
+        if next_prompt is None:
+            next_prompt, next_options = '', []
+        try:
+            history.complete_choice(
+                intent_id, next_prompt, next_options or [],
+                RewardObs.not_applicable(),
+                evidence_ref=self._save_novelty_frame(after, f'after_{intent_id}'),
+            )
+        except Exception as exc:
+            log.warning(f'学习模式完成记录失败：{exc}')
+        return self.round_retry('学习继续', wait=1)
+
+    @node_from(from_name='学习-回复循环', status='学习日程卡')
+    @operation_node(name='学习-选时段', screenshot_before_round=False,
+                    node_max_retry_times=8)
+    def learn_choose_period(self) -> OperationRoundResult:
+        """约会日程卡上点一次配置的时段（绝不点 凌晨/加入日程）。
+
+        铁律：新奇记录(含像素 metrics)先于一切输入；period_intent 在点击前持久化；
+        period_clicked 已存在 => 永不重点；intent 无 clicked => 重启零点击；
+        点完只读停手 calibration —— 选中/可用的视觉证据还没从 real after 帧标定，
+        绝不点 加入日程。
+        """
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        labels = self._ocr_texts(screen)
+        card = self._read_schedule_card(screen, items)
+        if card is None:
+            return self._learn_stop('learn_identity_unknown')
+
+        # (a) 新奇记录先于输入，带像素 metrics
+        metrics = self._card_metrics(screen, card)
+        novelty = self._learn_novelty()
+        novelty.observe('schedule_card', 'period choice', labels,
+                        frame=screen, title=card['title'], metrics=metrics)
+
+        history = self._learn_history()
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            import uuid as _uuid
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+
+        # (b) 只按读到的标题绑定观察到的事件，绝不绑配置的音像店事件；每 trace 一次
+        observed_event = 'observed:' + normalize(card['title'])
+        if not any(b.get('event_id') == observed_event for b in history.bindings_for(trace_id)):
+            try:
+                history.bind_event(trace_id, event_id=observed_event,
+                                   destination=None, appointment_key=None,
+                                   evidence_ref=self._save_novelty_frame(screen, f'card_{trace_id}'),
+                                   provenance='plugin')
+            except Exception as exc:
+                log.warning(f'学习模式绑定失败：{exc}')
+
+        # (c) 时段校验：配置值必须在三个可点标签里且恰读一次（凌晨/无效 => 停）
+        period = getattr(self.config, 'ben_trust_period', '')
+        if period not in card['periods']:
+            return self._learn_stop('learn_period_invalid')
+        key = f'{BEN.character_id}|{normalize(card["title"])}|{period}'
+
+        # 配置时段已正向选中且其余正向未选 => 跳过冗余点击。
+        # 谁选中的不可知（实机修正 2026-11-28：owner 确认是他手动点的，
+        # 不存在游戏自动选中）—— 只记录 verified 状态，不断言来源。
+        # 配置时段未选中（无选中 / 别的时段被选中）=> 主动点配置时段，
+        # 绝不假设默认选中、绝不等待任何"自动选中"。
+        selection = self._card_selection_state(metrics)
+        if (selection.get(period) == 'selected'
+                and all(selection.get(l) == 'unselected'
+                        for l in self.LEARN_PERIODS if l != period)):
+            try:
+                history.record_event_observation(
+                    trace_id, 'period_selected',
+                    {'period': period, 'source': 'verified_selected_source_unknown',
+                     'metrics': metrics},
+                    key=key)
+            except Exception as exc:
+                log.warning(f'学习模式 period_selected 记录失败：{exc}')
+            log.info(f'学习模式：{period} 已正向选中（来源不可知），无需点击')
+            return self.round_success(status='学习可加入')
+        # 两个及以上选中 / 分类 ambiguous => 零点击停手
+        n_selected = sum(1 for v in selection.values() if v == 'selected')
+        if n_selected >= 2 or 'ambiguous' in selection.values():
+            return self._learn_stop('learn_period_unverified')
+
+        # 已点过 => 永不重点
+        if history.event_observations('period_clicked', key):
+            return self._learn_stop('learn_period_already_clicked')
+        # 有意图无点击（重启/未验收） => 零点击
+        if history.event_observations('period_intent', key):
+            return self._learn_stop('unacknowledged_period_intent')
+
+        try:
+            history.record_event_observation(trace_id, 'period_intent',
+                                             {'period': period, 'title': card['title']},
+                                             key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 period_intent 持久化失败，零输入：{exc}')
+            return self._learn_stop('history_unwritable')
+
+        # (d) 单次守护点击 + 有界 fresh 读采 after 证据
+        cx, cy = card['periods'][period]
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        if not self._target_click(Point(cx, cy), wait=sc.DIALOG_WAIT):
+            return self._learn_stop('paused_or_stopped')
+
+        after_metrics = None
+        after_ref = None
+        confirmed = False
+        for _ in range(3):
+            if self._trust_input_blocked():
+                return self._learn_stop('paused_or_stopped')
+            time.sleep(1.0)
+            after = self.screenshot()
+            after_items = self._ocr_results(after)
+            after_card = self._read_schedule_card(after, after_items)
+            if after_card is None:
+                continue
+            after_metrics = self._card_metrics(after, after_card)
+            after_ref = self._save_novelty_frame(after, f'period_after_{trace_id}')
+            confirmed = True
+        if not confirmed:
+            # 身份确认不到：intent 无 clicked => 重启零点击
+            return self._learn_stop('learn_click_unacknowledged')
+        # 验收：配置时段正向选中且其余正向未选 => 通过；混合/无 => 停，零后续输入
+        after_selection = self._card_selection_state(after_metrics or {})
+        if not (after_selection.get(period) == 'selected'
+                and all(after_selection.get(l) == 'unselected'
+                        for l in self.LEARN_PERIODS if l != period)
+                and self._join_state(after_metrics or {}) == 'enabled'):
+            return self._learn_stop('learn_period_unverified')
+        try:
+            history.record_event_observation(
+                trace_id, 'period_clicked',
+                {'period': period, 'before': metrics, 'after': after_metrics},
+                evidence_ref=after_ref, key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 period_clicked 记录失败：{exc}')
+        return self.round_success(status='学习可加入')
+
+    @node_from(from_name='学习-选时段', status='学习可加入')
+    @operation_node(name='学习-加入日程', screenshot_before_round=False,
+                    node_max_retry_times=8)
+    def learn_join_schedule(self) -> OperationRoundResult:
+        """点一次 加入日程（仅当视觉证据齐全）。此后只读停手，绝不点别的。
+
+        铁律：join_intent 先于点击；join_clicked 已存在/有意图无点击 => 零点击；
+        点完 K=4 次 fresh 读（>=1.5s 间隔、正向身份、零输入）采集全部文字证据；
+        只有 after 帧同时再现精确标题 + 查看日程 才记 schedule_confirmed。
+        """
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        labels = self._ocr_texts(screen)
+        card = self._read_schedule_card(screen, items)
+        if card is None:
+            return self._learn_stop('learn_identity_unknown')
+        metrics = self._card_metrics(screen, card)
+
+        period = getattr(self.config, 'ben_trust_period', '')
+        if period not in card['periods']:
+            return self._learn_stop('learn_period_invalid')
+        selection = self._card_selection_state(metrics)
+        if not (selection.get(period) == 'selected'
+                and all(selection.get(l) == 'unselected'
+                        for l in self.LEARN_PERIODS if l != period)):
+            return self._learn_stop('learn_period_unverified')
+        if self._join_state(metrics) != 'enabled':
+            return self._learn_stop('learn_join_not_enabled')
+
+        # 正向证据齐了：新奇记录先于输入
+        novelty = self._learn_novelty()
+        novelty.observe('schedule_card_joinable', 'join enabled', labels,
+                        frame=screen, title=card['title'], metrics=metrics)
+
+        history = self._learn_history()
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            import uuid as _uuid
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+        key = f'{BEN.character_id}|{normalize(card["title"])}|{period}'
+
+        if history.event_observations('join_clicked', key):
+            return self._learn_stop('learn_join_already_clicked')
+        if history.event_observations('join_intent', key):
+            return self._learn_stop('unacknowledged_join_intent')
+        try:
+            history.record_event_observation(trace_id, 'join_intent',
+                                             {'period': period, 'title': card['title']},
+                                             key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 join_intent 持久化失败，零输入：{exc}')
+            return self._learn_stop('history_unwritable')
+
+        jx, jy = card['join']
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        if not self._target_click(Point(jx, jy), wait=sc.DIALOG_WAIT):
+            return self._learn_stop('paused_or_stopped')
+
+        # 有界 fresh 读：K=4，>=1.5s 间隔，正向身份，零输入
+        after_labels: list = []
+        after_ref = None
+        after_metrics = None
+        reads = 0
+        for _ in range(4):
+            if self._trust_input_blocked():
+                return self._learn_stop('paused_or_stopped')
+            time.sleep(1.6)
+            after = self.screenshot()
+            after_items = self._ocr_results(after)
+            if not (self._in_knock_knock(after) and self._learn_header_is_ben(after_items)):
+                continue
+            reads += 1
+            after_labels = self._ocr_texts(after)
+            if reads == 1:
+                after_ref = self._save_novelty_frame(after, f'join_after_{trace_id}')
+                after_card = self._read_schedule_card(after, after_items)
+                if after_card is not None:
+                    after_metrics = self._card_metrics(after, after_card)
+        if reads == 0:
+            return self._learn_stop('learn_join_unconfirmed')
+
+        novelty.observe('join_after', 'after join click', after_labels,
+                        frame=None, title=None, metrics=None)
+        # 确认判据：精确标题再现 + 查看日程 同现；缺任一 => unconfirmed
+        title_seen = any(trust_contains(t, card['title']) for t in after_labels)
+        review_seen = any('查看日程' in t for t in after_labels)
+        confirmed_join = title_seen and review_seen
+        try:
+            history.record_event_observation(
+                trace_id, 'join_clicked',
+                {'period': period, 'before': metrics, 'after': after_metrics,
+                 'labels': after_labels},
+                evidence_ref=after_ref, key=key)
+            if confirmed_join:
+                history.record_event_observation(
+                    trace_id, 'schedule_confirmed',
+                    {'title': card['title'], 'period': period,
+                     'confirmed_by': 'title+查看日程'},
+                    evidence_ref=after_ref, key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 join_clicked 记录失败：{exc}')
+        if confirmed_join:
+            return self._learn_stop('learn_join_clicked')
+        return self._learn_stop('learn_join_unconfirmed')
+
+    @node_from(from_name='学习-回复循环', status='学习已排期')
+    @operation_node(name='学习-查看日程', screenshot_before_round=False,
+                    node_max_retry_times=8)
+    def learn_view_schedule(self) -> OperationRoundResult:
+        """只读查看一次已排期日程（owner 批准的唯一一次）。
+
+        铁律：新奇记录先于一切输入；view_schedule_intent 在点击前持久化；
+        intent 无 clicked / clicked 已存在 => 零点击；点击后 K=4 次 fresh 读
+        （>=1.5s 间隔，零输入，不要求 Ben DM 身份 —— 日程视图可能是别的画面），
+        绝不点关闭/X/返回/任何东西；只摘录 OCR 原文为 evidence_quotes，
+        到期状态不推断，一律 unknown。leave the screen as is。
+        """
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        labels = self._ocr_texts(screen)
+        card = self._read_scheduled_card(screen, items)
+        if card is None:
+            return self._learn_stop('learn_identity_unknown')
+
+        # (a) 新奇记录先于输入
+        novelty = self._learn_novelty()
+        novelty.observe('scheduled_card', 'scheduled card with view control', labels,
+                        frame=screen, title=card['title'])
+
+        history = self._learn_history()
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            import uuid as _uuid
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+        key = f'{BEN.character_id}|{normalize(card["title"])}'
+
+        # (b) 防重入
+        if history.event_observations('view_schedule_clicked', key):
+            return self._learn_stop('learn_view_already_done')
+        if history.event_observations('view_schedule_intent', key):
+            return self._learn_stop('unacknowledged_view_intent')
+
+        # (c) 意图先于点击
+        try:
+            history.record_event_observation(trace_id, 'view_schedule_intent',
+                                             {'title': card['title']},
+                                             key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 view_schedule_intent 持久化失败，零输入：{exc}')
+            return self._learn_stop('history_unwritable')
+
+        # (d)(e) 暂停/停止闸门 + 单次守护点击（OCR 条目中心，绝不写死坐标）
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        vx, vy = card['view']
+        if not self._target_click(Point(vx, vy), wait=sc.DIALOG_WAIT):
+            return self._learn_stop('paused_or_stopped')
+
+        # (f) K=4 次有界 fresh 读，零输入；不要求 DM 身份；绝不点任何东西
+        labels_before = list(labels)
+        labels_after: list = []
+        after_ref = None
+        in_kk_after = False
+        final_frame = None
+        for _ in range(4):
+            if self._trust_input_blocked():
+                return self._learn_stop('paused_or_stopped')
+            time.sleep(1.6)
+            frame = self.screenshot()
+            labels_after = self._ocr_texts(frame)
+            final_frame = frame
+            if after_ref is None:
+                after_ref = self._save_novelty_frame(frame, f'view_after_{trace_id}')
+            in_kk_after = self._in_knock_knock(frame)
+
+        # (g) 记录：changed/身份/摘录原文；到期状态绝不推断
+        changed = sorted(labels_before) != sorted(labels_after)
+        evidence_quotes = schedule_evidence_quotes(labels_after)
+        phase = 'schedule_view' if evidence_quotes else 'unknown'
+        novelty.observe(phase, 'after view schedule click', labels_after,
+                        frame=None, title=card['title'])
+        try:
+            history.record_event_observation(
+                trace_id, 'view_schedule_clicked',
+                {'title': card['title'],
+                 'labels_before': labels_before,
+                 'labels_after': labels_after,
+                 'changed': changed,
+                 'in_kk_after': in_kk_after,
+                 'evidence_quotes': evidence_quotes,
+                 'due_status': 'unknown'},
+                evidence_ref=after_ref, key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 view_schedule_clicked 记录失败：{exc}')
+        log.info(f'学习模式：查看日程只读完成，evidence_quotes={evidence_quotes}')
+        return self._learn_stop('learn_view_inspected')
+
+    LEARN_CLEANUP_BANNED = ('确定', '取消', '是否', '加入日程', '查看日程', '开始邀约同行',
+                            '[待办]', '【待办】', '上午', '下午', '夜晚', '凌晨')
+    QUOTA_RE = re.compile(r'^剩余邀约([0-3])/3$')
+
+    def _read_cleanup_done(self, screen, items: list) -> dict | None:
+        """正向识别「Ben 旧邀约会话已处理」（real 帧 newday_p2_end 2026-11-29 标定）。
+
+        全中才返回：knock knock + Ben 头区 + 无 REPLY/选项条 + 右栏无日程卡/弹窗控件
+        + 右栏最后一条消息等于 CLEANUP_ENDS 里 Ben 的结束句 + 其下有 以上为最新
+        + 左栏 Ben 行唯一（别名精确）、该行无红色感叹号、无 [回复]/[待办]。
+        其他角色的行不否决；顶部 tab 徽标也不看（整表信号 != 本行结果）。
+        任一缺失/歧义 => None（调用方零输入只读收尾，绝不推断「没有 active 约会」）。
+        """
+        end = CLEANUP_ENDS.get(BEN.character_id)
+        if end is None or not self._in_knock_knock(screen):
+            return None
+        if self._pending_reply_present(screen) or not self._learn_header_is_ben(items):
+            return None
+        if self._find_option_bars(screen):
+            return None
+        cx1, cy1, cx2, cy2 = sc.CHAT_AREA.x1, sc.CHAT_AREA.y1, sc.CHAT_AREA.x2, sc.CHAT_AREA.y2
+        hy2 = self.LEARN_HEADER_AREA[3]
+        chat = [i for i in items if cx1 <= i.center.x <= cx2 and hy2 < i.center.y <= cy2]
+        texts = [i.data for i in chat]
+        if any(b in t for t in texts for b in self.LEARN_CLEANUP_BANNED):
+            return None
+        tails = [i for i in chat if trust_equals(i.data, '以上为最新')]
+        body = [i for i in chat if not trust_equals(i.data, '以上为最新')]
+        if len(tails) != 1 or not body:
+            return None
+        bottom_y = max(i.center.y for i in body)
+        last_line = [i for i in body if bottom_y - i.center.y <= 15]
+        if len(last_line) != 1:
+            return None  # 最后一行有多个文字块 => 最后一条消息歧义
+        last = last_line[0]
+        if last.center.y >= tails[0].center.y:
+            return None
+        if not any(trust_equals(last.data, phrase) for phrase in end.phrases):
+            return None
+        lx1, ly1, lx2, ly2 = sc.LIST_AREA.x1, sc.LIST_AREA.y1, sc.LIST_AREA.x2, sc.LIST_AREA.y2
+        left = [i for i in items if lx1 <= i.center.x <= lx2 and ly1 <= i.center.y <= ly2]
+        names = [i for i in left if any(trust_equals(i.data, a) for a in BEN.contact_names)]
+        if len(names) != 1:
+            return None
+        row_y = names[0].center.y
+        row_texts = [i.data for i in left
+                     if i is not names[0] and row_y - 10 <= i.center.y <= row_y + 60
+                     and i.data.strip()]
+        if not row_texts:
+            return None  # Ben 行预览缺失（空白 OCR）不当作「干净」
+        if any('回复' in t or '待办' in t for t in row_texts):
+            return None
+        if any(abs(m.y - row_y) < 40 for m in self._list_exclamations(screen)):
+            return None
+        return {'row_y': row_y, 'end_phrase': last.data.strip(), 'row_texts': row_texts}
+
+    def _remain_items(self, screen, items: list | None = None) -> list:
+        """全帧 OCR 条目里中心落在 sc.REMAIN_AREA 内的那些（几何过滤，不裁剪后再 OCR）。
+
+        裁剪后 OCR 会把贴着区域左缘的「剩」切掉（实机 2026-11-29 日志 581-595：
+        crop 读到「余邀约3/3」而全帧读到「剩余邀约3/3」），所以改成全帧 OCR + 中心点过滤。
+        """
+        if items is None:
+            items = self._ocr_results(screen)
+        area = sc.REMAIN_AREA
+        return [i for i in items
+                if area.x1 <= i.center.x <= area.x2 and area.y1 <= i.center.y <= area.y2]
+
+    def _quota_snapshot(self, screen, items: list | None = None) -> tuple:
+        """联系人页「剩余邀约N/3」的唯一字面读数。返回 (N|None, reason, 区域内原文列表)。
+
+        要 knock knock 身份 + REMAIN_AREA 内恰好一个含「剩余邀约」的文字，且整串
+        是 剩余邀约N/3（N=0..3，含 0）。裸数字/残缺/多义/不在联系人页 => None。
+        """
+        labels = [i.data for i in self._remain_items(screen, items)]
+        if not self._in_knock_knock(screen):
+            return None, 'not_in_knock_knock', labels
+        hits = [t.strip().replace(' ', '') for t in labels if sc.REMAIN_KEYWORD in t]
+        if not hits:
+            return None, 'no_label', labels
+        if len(hits) != 1:
+            return None, 'ambiguous', labels
+        match = self.QUOTA_RE.match(hits[0])
+        if match is None:
+            return None, 'malformed', labels
+        return int(match.group(1)), 'ok', labels
+
+    def _read_quota(self, screen) -> tuple:
+        """(N|None, reason)；见 _quota_snapshot。"""
+        count, reason, _labels = self._quota_snapshot(screen)
+        return count, reason
+
+    def _on_contacts_positive(self, screen, items: list | None = None) -> bool:
+        """knock knock 里 REMAIN_AREA 内有「剩余邀约」字样 = 正在联系人页（读得懂与否另说）。"""
+        if not self._in_knock_knock(screen):
+            return False
+        return any(sc.REMAIN_KEYWORD in i.data for i in self._remain_items(screen, items))
+
+    def _quota_two_reads(self, first_screen=None, tries: int = 6) -> tuple:
+        """两次 fresh 一致读数。返回 (N|None, reason, 最后一帧, 区域内原文)。零输入。
+
+        第一个有效读数出现后再取一次 fresh 读数，必须相同；不同 => unknown。
+        """
+        value = None
+        frame = first_screen
+        labels: list = []
+        for attempt in range(tries):
+            if self._trust_input_blocked():
+                return None, 'paused_or_stopped', frame, labels
+            if frame is None or attempt > 0:
+                time.sleep(1.0)
+                frame = self.screenshot()
+            got, reason, labels = self._quota_snapshot(frame)
+            if got is None:
+                value = None
+                continue
+            if value is None:
+                value = got
+                continue
+            return ((value, 'ok', frame, labels) if got == value
+                    else (None, 'disagree', frame, labels))
+        return None, 'unreadable', frame, labels
+
+    def _quota_tab_stale(self, history) -> bool:
+        """任何 quota_tab_intent 缺配对 quota_tab_clicked（跨 run）=> True（不再点 tab）。"""
+        try:
+            intents = {e.get('key') for e in history.event_observations('quota_tab_intent')}
+            clicked = {e.get('key') for e in history.event_observations('quota_tab_clicked')}
+            # 证据链接的对账记录只结清「联系人页转移已被两次历史全帧读数独立证实」，
+            # 不是运行时额度确认，也不是邀约资格
+            clicked |= {e.get('key') for e in history.event_observations('quota_tab_reconciled')}
+            return any(k not in clicked for k in intents)
+        except Exception:
+            return True
+
+    @node_from(from_name='学习-回复循环', status='学习旧信已处理')
+    @operation_node(name='学习-查看剩余邀约', screenshot_before_round=False)
+    def learn_view_remaining(self) -> OperationRoundResult:
+        """旧信已处理后的只读诊断：至多一次联系人 tab 点击，之后只 fresh 读剩余邀约。
+
+        不是邀约/资格前置检查：不推断额度重置/消耗，不碰 pending 标记，不接 strict 邀约，
+        永远经 学习-结束 收尾。已在联系人页 => 零点击直接读。
+        """
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        labels = [i.data for i in items]
+        history = self._learn_history()
+        novelty = self._learn_novelty()
+        clicks = 0
+        key = None
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            import uuid as _uuid
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+
+        if self._on_contacts_positive(screen, items):
+            first = screen
+        else:
+            cleanup = self._read_cleanup_done(screen, items)
+            if cleanup is None:
+                return self._learn_stop('learn_identity_unknown')
+            if history.unacknowledged_intents(BEN.character_id):
+                return self._learn_stop('unacknowledged_intent')
+            if self._quota_tab_stale(history):
+                return self._learn_stop('unacknowledged_quota_intent')
+            novelty.observe('cleanup_done', 'old dm cleanup evidence', labels, frame=screen)
+            key = f'{BEN.character_id}|{trace_id}'
+            point = sc.TAB_CONTACT_POINT
+            try:
+                history.record_event_observation(
+                    trace_id, 'quota_tab_intent',
+                    {'point': [point.x, point.y], 'cleanup': cleanup}, key=key)
+            except Exception as exc:
+                log.warning(f'学习模式 quota_tab_intent 持久化失败，零输入：{exc}')
+                return self._learn_stop('history_unwritable')
+            if self._trust_input_blocked():
+                return self._learn_stop('paused_or_stopped')
+            if not self._target_click(point, wait=sc.NAV_WAIT):
+                # 派发失败（暂停/停止，或控制器无授权返回 False）：意图保持未验收，不读不记不重试
+                return self._learn_stop('paused_or_stopped' if self._trust_input_blocked()
+                                        else 'click_not_dispatched')
+            clicks = 1  # 仅「已派发」计数；是否真的切到联系人页由后面的 fresh 读数确认
+            first = None
+
+        count, reason, frame, quota_labels = self._quota_two_reads(first)
+        ref = self._save_novelty_frame(frame, f'quota_{trace_id}') if frame is not None else None
+        try:
+            history.record_event_observation(
+                trace_id, 'quota_observed',
+                {'count': count, 'status': 'read' if count is not None else 'unknown',
+                 'reason': reason, 'clicks': clicks, 'clicks_dispatched': clicks,
+                 'remain_labels': quota_labels},
+                evidence_ref=ref, key=key)
+        except Exception as exc:
+            log.warning(f'学习模式 quota_observed 记录失败：{exc}')
+        if key is not None and count is not None:
+            # 验收：只有 fresh 正向联系人页证据（两次一致读数，含 0）之后才配对 intent；
+            # 读不出/没切过去 => intent 保持未验收，重启后不再点同一个 tab
+            try:
+                history.record_event_observation(
+                    trace_id, 'quota_tab_clicked',
+                    {'point': [sc.TAB_CONTACT_POINT.x, sc.TAB_CONTACT_POINT.y],
+                     'count': count, 'remain_labels': quota_labels},
+                    evidence_ref=ref, key=key)
+            except Exception as exc:
+                log.warning(f'学习模式 quota_tab_clicked 记录失败：{exc}')
+        novelty.observe('contacts_quota', f'remaining invites {count}', quota_labels, frame=None)
+        log.info(f'学习模式：剩余邀约观察 count={count} reason={reason} clicks={clicks}')
+        return self._learn_stop('learn_quota_read' if count is not None else 'learn_quota_unknown')
+
+    def _contacts_guard(self, frame) -> bool:
+        """联系人页正向身份 + 没有待回复组（每次滚动/行输入前的守卫）。"""
+        return self._on_contacts_positive(frame) and not self._pending_reply_present(frame)
+
+    def _ensure_ben_selected(self, screen) -> tuple:
+        """让联系人页选中唯一在线 Ben 行并核对右侧卡片。返回 (row|None, card_texts, 停手原因|None, 行点击数)。
+
+        快速路径：当前帧里 Ben 行唯一、在线，且右侧卡片已经是精确 Ben（verify_invite_target）
+        => 一次行输入都不发（绝不无谓重选）。否则用 _seek_target_row 扫描，行输入前再做
+        fresh 联系人页守卫 + 行唯一/位置/在线复核，只点一次行，再核对卡片。
+        """
+        def ben_rows(frame):
+            return [r for r in self._read_agent_rows(frame)
+                    if any(trust_equals(r.name, a) for a in BEN.contact_names)]
+
+        if screen is not None and self._contacts_guard(screen):
+            visible = ben_rows(screen)
+            if len(visible) == 1 and self._agent_row_state(visible[0]) == 'available':
+                texts = self._ocr_texts(screen, sc.CARD_NAME_AREA)
+                if verify_invite_target(BEN, OcrItem(visible[0].name, 0, 0), texts).ok:
+                    self.current_agent = visible[0].name
+                    return visible[0], texts, None, 0
+        row, reason = self._seek_target_row(guard=self._contacts_guard)
+        if row is None:
+            return None, [], reason, 0
+        if self._trust_input_blocked():
+            return None, [], 'paused_or_stopped', 0
+        pre = self.screenshot()
+        if not self._contacts_guard(pre):
+            return None, [], 'learn_identity_unknown', 0
+        again = ben_rows(pre)
+        if len(again) != 1 or abs(again[0].center.y - row.center.y) > 12:
+            return None, [], 'target_row_moved', 0
+        row = again[0]
+        if self._agent_row_state(row) != 'available':
+            return None, [], 'target_row_not_available', 0
+        if not self._target_click(row.center, wait=sc.NAV_WAIT):
+            return None, [], 'paused_or_stopped', 0
+        self.current_agent = row.name
+        card_texts: list = []
+
+        def card_ok(frame) -> bool:
+            if not self._contacts_guard(frame):
+                return False
+            nonlocal card_texts
+            card_texts = self._ocr_texts(frame, sc.CARD_NAME_AREA)
+            return verify_invite_target(BEN, OcrItem(row.name, 0, 0), card_texts).ok
+
+        if not self._confirm_transition(card_ok):
+            check = verify_invite_target(BEN, OcrItem(row.name, 0, 0), card_texts)
+            return None, card_texts, f'card_unverified:{check.reason}', 1
+        return row, card_texts, None, 1
+
+    def _pending_record_sha(self, store) -> str | None:
+        """旧 pending 记录原文（磁盘 JSON）的 sha256[:16]；没有/读不出 => None。只读。"""
+        import hashlib
+        import json as _json
+        try:
+            raw = _json.loads(Path(store.path).read_text(encoding='utf-8'))
+            rec = raw['records'].get(_pending_key(BEN))
+        except Exception:
+            return None
+        if rec is None:
+            return None
+        return hashlib.sha256(
+            _json.dumps(rec, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()[:16]
+
+    @node_from(from_name='唤出 knock knock', status='学习联系人页')
+    @operation_node(name='学习-联系人检查', screenshot_before_round=False)
+    def learn_contact_inspect(self) -> OperationRoundResult:
+        """起点已在联系人页：只读额度 + 只选行核对 Ben 卡片。不是邀约、不是资格检查。
+
+        顺序：fresh 联系人页身份 -> 两次一致额度（未知/0 停）-> 复用目标扫描只滚动找唯一
+        在线 Ben 别名行 -> 点那一行选卡片（唯一的行输入）-> 卡片核对 verify_invite_target
+        -> 记录证据/pending 状态/字面邀约按钮 -> 以精确原因停手。永不点邀约，永不接 strict
+        挑人/邀约边；pending 记录原样保留。
+        """
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        history = self._learn_history()
+        novelty = self._learn_novelty()
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            import uuid as _uuid
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+        if self._pending_reply_present(screen):
+            return self._learn_stop('pending_invite_dialogue')
+        if not self._on_contacts_positive(screen, items):
+            return self._learn_stop('learn_identity_unknown')
+        if history.unacknowledged_intents(BEN.character_id):
+            return self._learn_stop('unacknowledged_intent')
+
+        count, reason, _frame, quota_labels = self._quota_two_reads(screen)
+        ref = self._save_novelty_frame(_frame, f'contacts_{trace_id}') if _frame is not None else None
+        try:
+            history.record_event_observation(
+                trace_id, 'quota_observed',
+                {'count': count, 'status': 'read' if count is not None else 'unknown',
+                 'reason': reason, 'clicks': 0, 'clicks_dispatched': 0,
+                 'remain_labels': quota_labels, 'source': 'contacts_start'},
+                evidence_ref=ref, key=None)
+        except Exception as exc:
+            log.warning(f'学习模式 quota_observed 记录失败：{exc}')
+        if count is None:
+            return self._learn_stop('learn_quota_unknown')
+        if count == 0:
+            return self._learn_stop('learn_quota_zero')
+
+        store = self._trust_store()
+        if store.load_error:
+            return self._learn_stop('progress_unreadable')
+        pending = store.invite_possibly_sent(BEN)
+
+        row, card_texts, sel_reason, sel_clicks = self._ensure_ben_selected(_frame)
+        if row is None:
+            return self._learn_stop(sel_reason)
+        contacts_guard = self._contacts_guard
+
+        def card_ok(frame) -> bool:
+            if not contacts_guard(frame):
+                return False
+            nonlocal card_texts
+            card_texts = self._ocr_texts(frame, sc.CARD_NAME_AREA)
+            return verify_invite_target(BEN, OcrItem(row.name, 0, 0), card_texts).ok
+
+        final = self.screenshot()
+        if not card_ok(final):  # 用于按钮 OCR 并落证据的这一帧自己也要过卡片核对
+            return self._learn_stop('card_unverified:final_frame_changed')
+        final_items = self._ocr_results(final)
+        invite_hits = [i.data for i in final_items
+                       if sc.INVITE_BTN_AREA.x1 <= i.center.x <= sc.INVITE_BTN_AREA.x2
+                       and sc.INVITE_BTN_AREA.y1 <= i.center.y <= sc.INVITE_BTN_AREA.y2
+                       and trust_equals(i.data, sc.KEYWORD_INVITE)]
+        evidence_ref = self._save_novelty_frame(final, f'contact_{trace_id}')
+        try:
+            history.record_event_observation(
+                trace_id, 'contact_inspected',
+                {'quota': count, 'row': {'name': row.name, 'status': row.status,
+                                         'state': self._agent_row_state(row)},
+                 'card_texts': card_texts, 'invite_button_texts': invite_hits,
+                 'pending_marker': bool(pending), 'clicks': sel_clicks},
+                evidence_ref=evidence_ref, key=None)
+        except Exception as exc:
+            log.warning(f'学习模式 contact_inspected 记录失败：{exc}')
+        novelty.observe('contact_inspected', 'ben row selected, card verified',
+                        card_texts + invite_hits, frame=None)
+        log.info(f'学习模式：联系人只读检查完成 quota={count} pending={pending} '
+                 f'invite_button={invite_hits}')
+        # 一次性新邀约（opt-in）：只交给专用节点，由它做同轮日程预检 + 授权 + 单次意图
+        if self._invite_once_id():
+            return self.round_success('新邀约预检')
+        # 精确停手原因：邀约/日程状态未解决，绝不因额度>0 或按钮可点而放行
+        if pending:
+            return self._learn_stop('pending_invite_unreconciled')
+        return self._learn_stop('appointment_status_unverified')
+
+    @staticmethod
+    def _no_uid(labels) -> list:
+        """路由历史里的 OCR 文字不落任何 UID 字符串。"""
+        return [t for t in (labels or []) if 'uid' not in str(t).casefold()]
+
+    @staticmethod
+    def _provenance_complete(prov) -> bool:
+        """历史授权证据块必须带齐必需哈希：缺任何一个（None/空）都不算证据。"""
+        if not isinstance(prov, dict):
+            return False
+        for key in ('invite_action_log_sha', 'probe_log_sha'):
+            if not isinstance(prov.get(key), str) or not prov[key]:
+                return False
+        for group in ('evidence_frames', 'novelty_frames'):
+            frames = prov.get(group)
+            if not isinstance(frames, dict) or not frames:
+                return False
+            if any(not isinstance(v, str) or not v for v in frames.values()):
+                return False
+        rec = prov.get('post_expiry_action_record')
+        return isinstance(rec, dict) and rec.get('invite_clicks') == 0 and bool(rec.get('since'))
+
+    def _invite_once_id(self) -> str:
+        """一次性新邀约授权编号（config 缺失/空 = 关）。"""
+        try:
+            return str(getattr(self.config, 'trust_invite_once_id', '') or '').strip()
+        except Exception:
+            return ''
+
+    INVITE_ONCE_POST_READS = 6
+
+    @node_from(from_name='学习-联系人检查', status='新邀约预检')
+    @operation_node(name='学习-新邀约', screenshot_before_round=False)
+    def learn_invite_once(self) -> OperationRoundResult:
+        """一次性 Ben 新邀约（opt-in：config trust_invite_once_id 非空 + 同编号授权记录）。
+
+        顺序（每步 fail-closed，任何歧义 => 精确原因停手，绝不重发）：
+        授权/单次门 -> 联系人页身份 -> 切会话 tab 做同轮日程预检（必须 ABSENT 且无任何
+        条目，别的标题/别的角色的在办事件也否决）-> 追加式 pending_resolution -> 切回联系人页
+        两次读数 >0 -> 重选/复核精确 Ben 行+卡片（已选中则不再点行）-> 最终帧再核卡片/
+        唯一 邀约 按钮/无弹窗 -> 单次意图先落盘 -> 点一次 -> 正向 Ben DM 转移才记 dispatched。
+        永不改旧 pending 记录；意图在=用掉，重启/失败/改帧都不再点。
+        """
+        import uuid as _uuid
+        once_id = self._invite_once_id()
+        if not once_id:
+            return self._learn_stop('invite_once_not_enabled')
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        history = self._learn_history()
+        novelty = self._learn_novelty()
+        store = self._trust_store()
+        if store.load_error or history.load_error is not None:
+            return self._learn_stop('store_unreadable')
+        trace_id = getattr(self, '_learn_trace_id', None)
+        if trace_id is None:
+            trace_id = _uuid.uuid4().hex[:8]
+            self._learn_trace_id = trace_id
+
+        # —— 单次/授权/未了结意图门 ——
+        if history.event_observations('invite_once_intent', once_id):
+            return self._learn_stop('invite_once_already_used')
+        # 只有 dispatched（正向 Ben DM 转移）才是验收；invite_once_observed(unconfirmed) 不是 ack，
+        # 也不能被另一个授权编号当成结清：换编号也绝不再发
+        dispatched = {e.get('key') for e in history.event_observations('invite_once_dispatched')}
+        if any(e.get('key') not in dispatched
+               for e in history.event_observations('invite_once_intent')):
+            return self._learn_stop('unacknowledged_invite_intent')
+        if history.unacknowledged_intents(BEN.character_id):
+            return self._learn_stop('unacknowledged_intent')
+        auths = history.event_observations('invite_once_authorization', once_id)
+        pending = store.invite_possibly_sent(BEN)
+        pending_sha = self._pending_record_sha(store)
+        if len(auths) != 1:
+            return self._learn_stop('invite_once_not_authorized')
+        auth = auths[0]['value'] if isinstance(auths[0].get('value'), dict) else {}
+        if auth.get('scope') != 'one_new_ben_invite':
+            return self._learn_stop('invite_once_not_authorized')
+        # 授权记录的期望 pending key+sha 必须和实际逐项相等 —— 即使记录已消失（授权后被删/丢失）
+        # 也不放行（None 只和 None 相等）
+        if (auth.get('pending_key') != _pending_key(BEN)
+                or auth.get('pending_record_sha') != pending_sha):
+            return self._learn_stop('invite_once_pending_mismatch')
+        if not self._provenance_complete(auth.get('prior_invite_provenance')):
+            return self._learn_stop('invite_once_provenance_incomplete')
+
+        screen = self.screenshot()
+        if self._pending_reply_present(screen) or not self._contacts_guard(screen):
+            return self._learn_stop('learn_identity_unknown')
+
+        # —— 同轮日程预检（会话 tab）——
+        if self.trust_ports.read_schedule is None:
+            return self._learn_stop('schedule_port_unavailable')
+        if not self._target_click(sc.TAB_CHAT_POINT, wait=sc.NAV_WAIT):
+            return self._learn_stop('paused_or_stopped')
+        if not self._confirm_transition(
+                lambda f: self._in_knock_knock(f) and not self._on_contacts_positive(f)
+                and not self._pending_reply_present(f)):
+            return self._learn_stop('chat_tab_unconfirmed')
+        obs = self.trust_ports.read_schedule(self.screenshot())
+        if obs is None:
+            return self._learn_stop('schedule_unreadable')
+        state = classify_schedule(BEN, obs)
+        entries = [(e.character, e.title) for e in obs.entries]
+        preflight_ref = None
+        try:
+            preflight_frame = self.screenshot()
+            preflight_ref = self._save_novelty_frame(preflight_frame, f'invite_once_pre_{trace_id}')
+            history.record_event_observation(
+                trace_id, 'invite_once_preflight',
+                {'state': state.value, 'entries': entries,
+                 'empty_confirmed': bool(obs.empty_confirmed), 'readable': bool(obs.readable)},
+                evidence_ref=preflight_ref, key=once_id)
+        except Exception as exc:
+            log.warning(f'学习模式 invite_once_preflight 记录失败，零输入：{exc}')
+            return self._learn_stop('history_unwritable')
+        if state != ScheduleState.ABSENT:
+            return self._learn_stop({
+                ScheduleState.MATCHING: 'existing_appointment',
+                ScheduleState.DIFFERENT: 'schedule_different',
+            }.get(state, 'schedule_unreadable'))
+        if entries:
+            return self._learn_stop('schedule_entries_present')
+        if self._pending_reply_present(self.screenshot()):
+            return self._learn_stop('pending_invite_dialogue')
+
+        # 追加式 pending_resolution：保留原记录原文 + 链接授权里的旧邀约出处 + 本轮证明
+        resolution_id = None
+        if pending:
+            try:
+                rec = history.record_event_observation(
+                    trace_id, 'pending_resolution',
+                    {'authorization_id': once_id, 'pending_key': _pending_key(BEN),
+                     'pending_record_sha': pending_sha,
+                     'prior_invite_provenance': auth.get('prior_invite_provenance'),
+                     'current_proof': {'state': state.value, 'entries': entries,
+                                       'empty_confirmed': bool(obs.empty_confirmed)},
+                     'original_preserved': True},
+                    evidence_ref=preflight_ref, key=once_id)
+                resolution_id = rec['id']
+            except Exception as exc:
+                log.warning(f'学习模式 pending_resolution 记录失败，零输入：{exc}')
+                return self._learn_stop('history_unwritable')
+
+        # —— 回联系人页，两次读数 >0，重选/复核 Ben ——
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        if not self._target_click(sc.TAB_CONTACT_POINT, wait=sc.NAV_WAIT):
+            return self._learn_stop('paused_or_stopped')
+        count, reason, frame, quota_labels = self._quota_two_reads(None)
+        if count is None:
+            return self._learn_stop('learn_quota_unknown')
+        if count == 0:
+            return self._learn_stop('learn_quota_zero')
+        row, card_texts, sel_reason, _sel_clicks = self._ensure_ben_selected(frame)
+        if row is None:
+            return self._learn_stop(sel_reason)
+
+        # —— 最终帧：卡片/额度/唯一按钮/无弹窗/无待回复 ——
+        final = self.screenshot()
+        final_items = self._ocr_results(final)
+        if not self._contacts_guard(final):
+            return self._learn_stop('learn_identity_unknown')
+        final_texts = self._ocr_texts(final, sc.CARD_NAME_AREA)
+        final_rows = [r for r in self._read_agent_rows(final)
+                      if any(trust_equals(r.name, a) for a in BEN.contact_names)]
+        if (len(final_rows) != 1 or self._agent_row_state(final_rows[0]) != 'available'
+                or not verify_invite_target(BEN, OcrItem(final_rows[0].name, 0, 0), final_texts).ok):
+            return self._learn_stop('card_unverified:final_frame_changed')
+        final_count, _r, _l = self._quota_snapshot(final, final_items)
+        if final_count is None or final_count <= 0:
+            return self._learn_stop('learn_quota_unknown')
+        if final_count != count:
+            return self._learn_stop('quota_changed_before_invite')
+        buttons = [i for i in final_items
+                   if sc.INVITE_BTN_AREA.x1 <= i.center.x <= sc.INVITE_BTN_AREA.x2
+                   and sc.INVITE_BTN_AREA.y1 <= i.center.y <= sc.INVITE_BTN_AREA.y2
+                   and trust_equals(i.data, sc.KEYWORD_INVITE)]
+        if len(buttons) != 1:
+            return self._learn_stop('invite_button_not_evidenced')
+        if self._is_invite_exhausted_dialog(final) or self._has_any_trust_dialog(final):
+            return self._learn_stop('modal_present')
+        point = buttons[0].center
+
+        # —— 单次意图先落盘，再点一次 ——
+        final_ref = self._save_novelty_frame(final, f'invite_once_final_{trace_id}')
+        try:
+            history.record_event_observation(
+                trace_id, 'invite_once_intent',
+                {'authorization_id': once_id, 'point': [int(point.x), int(point.y)],
+                 'quota': final_count, 'row': row.name, 'card_texts': final_texts,
+                 'pending_resolution_id': resolution_id},
+                evidence_ref=final_ref, key=once_id)
+        except Exception as exc:
+            log.warning(f'学习模式 invite_once_intent 持久化失败，零输入：{exc}')
+            return self._learn_stop('history_unwritable')
+        if self._trust_input_blocked():
+            return self._learn_stop('paused_or_stopped')
+        if not self._target_click(point, wait=sc.INVITE_WAIT):
+            return self._learn_stop('click_not_dispatched')
+
+        # —— 正向 Ben DM 转移才算 dispatched；否则意图原样保留（=用掉）——
+        outcome = None
+        last = None
+        for _ in range(self.INVITE_ONCE_POST_READS):
+            if self._trust_input_blocked():
+                outcome = ('observed', 'paused_or_stopped')
+                break
+            time.sleep(1.0)
+            last = self.screenshot()
+            items2 = self._ocr_results(last)
+            if self._is_invite_exhausted_dialog(last) or self._has_any_trust_dialog(last):
+                outcome = ('observed', 'dialog_after_invite')
+                break
+            if (self._in_knock_knock(last) and self._pending_reply_present(last)
+                    and self._learn_header_is_ben(items2)):
+                outcome = ('dispatched', 'ben_dm_reply_pending')
+                break
+        after_ref = self._save_novelty_frame(last, f'invite_once_after_{trace_id}') if last is not None else None
+        labels_after = self._ocr_texts(last) if last is not None else []
+        try:
+            if outcome is not None and outcome[0] == 'dispatched':
+                history.record_event_observation(
+                    trace_id, 'invite_once_dispatched',
+                    {'authorization_id': once_id, 'labels_after': self._no_uid(labels_after)},
+                    evidence_ref=after_ref, key=once_id)
+            else:
+                history.record_event_observation(
+                    trace_id, 'invite_once_observed',
+                    {'authorization_id': once_id, 'status': 'unconfirmed',
+                     'reason': outcome[1] if outcome else 'no_positive_transition',
+                     'labels_after': self._no_uid(labels_after)},
+                    evidence_ref=after_ref, key=once_id)
+        except Exception as exc:
+            log.warning(f'学习模式 invite_once 结果记录失败（意图已在，绝不重发）：{exc}')
+        novelty.observe('invite_once', outcome[1] if outcome else 'unconfirmed', labels_after, frame=None)
+        if outcome is not None and outcome[0] == 'dispatched':
+            return self._learn_stop('new_invite_initiated')
+        return self._learn_stop('new_invite_unconfirmed')
+
+    # ─── 时钟模式（opt-in；trust_clock_check_enabled 关时永远不会进入） ─────
+
+    CLOCK_BACK_SEARCH = Rect(60, 10, 210, 130)      # PlayCover 返回搜索区（见 _find_back_control）
+    CLOCK_MAX_BACK_CLICKS = 2
+    CLOCK_MAX_ROUNDS = 8
+
+    def _clock_stop(self, reason: str) -> OperationRoundResult:
+        """时钟模式停手出口：记原因，零输入，进 时钟-结束。"""
+        self.trust_stop_reason = reason
+        log.info(f'时钟模式停手：{reason}')
+        return self.round_success(status='时钟停止')
+
+    def _clock_rgb(self, screen):
+        """OD 画面/模板管线是 RGB 色彩空间；本插件 screenshot() 转出 BGR。
+        喂给 OD 识别前必须转回（real 帧实测：BGR 下模板/文本识别置信度崩塌）。"""
+        try:
+            return cv2.cvtColor(screen, cv2.COLOR_BGR2RGB)
+        except Exception:
+            return screen
+
+    def _clock_area_found(self, rgb, screen_name: str, area_name: str) -> bool:
+        """用 OD 自己的 find_area 判定配置区域。异常/未配置 => False（fail-closed）。"""
+        try:
+            from one_dragon.base.screen.screen_utils import find_area, FindAreaResultEnum
+            return find_area(self.ctx, rgb, screen_name, area_name) == FindAreaResultEnum.TRUE
+        except Exception:
+            return False
+
+    def _clock_area_rect(self, screen_name: str, area_name: str) -> Rect | None:
+        """配置区域 rect 来自 screen_loader，绝不在代码里写死坐标。"""
+        try:
+            area = self.ctx.screen_loader.get_area(screen_name, area_name)
+            if area is not None and area.rect is not None:
+                return area.rect
+        except Exception:
+            pass
+        return None
+
+    def _classify_clock_screen(self, screen, items: list = None) -> str:
+        """复用优先的画面分类（real 帧 2026-11-28 实测判别矩阵，全阴全阳正确）：
+
+        SCHEDULE_VIEW：OD 绳网/按钮-停止追踪 或 按钮-追踪 区域命中
+            （inter_knot.yml 既有配置；仅日程视图真，菜单/大世界/kk 全假）。
+        MENU：OD 菜单/底部-绳网 区域命中（menu.yml 既有配置；仅菜单 hub 真）。
+        WORLD：OD 自身识别 大世界-普通 + 大世界/星期 区域命中（normal_world.yml）。
+        KNOCK_KNOCK_OPEN：knock knock 打开。其余 => UNKNOWN。
+        items 参数仅为兼容签名保留，分类本身全部走 OD 区域识别。
+        """
+        if self._in_knock_knock(screen):
+            return 'KNOCK_KNOCK_OPEN'
+        rgb = self._clock_rgb(screen)
+        if (self._clock_area_found(rgb, '绳网', '按钮-停止追踪')
+                or self._clock_area_found(rgb, '绳网', '按钮-追踪')):
+            return 'SCHEDULE_VIEW'
+        if self._clock_area_found(rgb, '菜单', '底部-绳网'):
+            return 'MENU'
+        if self._clock_area_found(rgb, '大世界', '星期') and self._is_world_screen(rgb):
+            return 'WORLD'
+        return 'UNKNOWN'
+
+    def _find_back_control(self, screen) -> Point | None:
+        """正向定位返回控件中心。找不到/异常 => None（调用方零输入停手）。
+
+        首选 OD 配置区域 画面-通用/返回（模板 menu/back，Windows 标定）。
+        实测（2026-11-28，real 帧）：该 Windows 模板在 PlayCover 帧上置信度仅
+        0.287 << 0.7 阈值，且配置搜索区 (82,13,150,90) 比 PlayCover 模板
+        (110x83) 还小，物理上不可能匹配 —— macOS 触控 UI 的返回按钮是另一套
+        素材。因此回退到 OD 自带的 menu/back_playcover 模板（OD 资产，
+        email.yml 等画面已在用），搜索区按模板尺寸外扩，阈值同为 0.7。
+        real 帧实测：日程视图/菜单 conf 0.82-0.83，大世界 阴性。
+        点击坐标来自匹配中心，绝无固定坐标兜底。
+        """
+        rgb = self._clock_rgb(screen)
+        try:
+            from one_dragon.base.screen.screen_utils import find_template_coord_in_area
+            mr = find_template_coord_in_area(self.ctx, rgb, '画面-通用', '返回')
+            if mr is not None:
+                return Point(int(mr.x + mr.w // 2), int(mr.y + mr.h // 2))
+        except Exception:
+            pass
+        try:
+            rect = self.CLOCK_BACK_SEARCH
+            mrl = self.ctx.tm.crop_and_match_template(
+                rgb, rect, 'menu', 'back_playcover',
+                threshold=0.7, only_best=True)
+            if mrl.max is not None:
+                return Point(int(rect.x1 + mrl.max.x + mrl.max.w // 2),
+                             int(rect.y1 + mrl.max.y + mrl.max.h // 2))
+        except Exception:
+            pass
+        return None
+
+    def _clock_hud_texts(self, screen) -> tuple:
+        """HUD 区文字解析：(weekday_text, ampm_text, hud_labels, tracked_labels)。
+
+        rect 复用 OD 配置：星期 用 大世界/星期（normal_world.yml (201,38,270,86)），
+        追踪任务 用 大世界/任务追踪。AM/PM 'New Eridu' 没有任何 OD 配置区域
+        （normal_world*.yml 全部 area 查过，2026-11-28）—— 唯一的 bespoke 范围，
+        由配置的 星期 rect 动态推导（同 x 带、紧贴其下 70px），不写死绝对坐标。
+        只按原文：weekday = 含 星期 的标签；ampm = 归一化匹配 AM/PM+New Eridu
+        的标签原文。缺 => 对应 None。
+        """
+        weekday_rect = self._clock_area_rect('大世界', '星期')
+        if weekday_rect is None:
+            weekday_rect = Rect(201, 38, 270, 86)  # 配置缺失时的最后手段（与 yml 一致）
+        # OD 星期 区域只框住文字左侧（实测 real 帧 星期一 文字 x 227-337，区域仅到 270，
+        # 直接裁剪只读到「星」）；读文字时沿同一左上角向右下外扩，不写死绝对坐标。
+        weekday_read = Rect(weekday_rect.x1, weekday_rect.y1,
+                            weekday_rect.x2 + 130, weekday_rect.y2 + 20)
+        hud_items = self._ocr_results(screen, weekday_read)
+        hud_labels = [i.data for i in hud_items]
+        weekday = next((i.data for i in hud_items if '星期' in i.data), None)
+        ampm_rect = Rect(weekday_rect.x1, weekday_rect.y2,
+                         weekday_rect.x2 + 130, weekday_rect.y2 + 70)
+        ampm_items = self._ocr_results(screen, ampm_rect)
+        hud_labels = hud_labels + [i.data for i in ampm_items]
+        ampm = None
+        for i in ampm_items:
+            n = normalize(i.data).upper()
+            if ('AM' in n or 'PM' in n) and 'NEWERIDU' in n.replace(' ', ''):
+                ampm = i.data
+                break
+        tracked_rect = self._clock_area_rect('大世界', '任务追踪')
+        tracked = self._ocr_texts(screen, tracked_rect) if tracked_rect is not None else []
+        return weekday, ampm, hud_labels, tracked
+
+    def _clock_unacknowledged_back(self) -> bool:
+        """任何 hud_back_intent 缺配对 hud_back_clicked（跨 run 扫描）=> True。"""
+        try:
+            history = self._learn_history()
+            intents = {e.get('key') for e in history.event_observations('hud_back_intent')}
+            clicked = {e.get('key') for e in history.event_observations('hud_back_clicked')}
+            return any(k not in clicked for k in intents)
+        except Exception:
+            return True  # 读不出 => fail-closed 当作有未验收意图
+
+    @node_from(from_name='传送到录像店', status='时钟模式')
+    @operation_node(name='时钟-读取', screenshot_before_round=False,
+                    node_max_retry_times=12)
+    def clock_read(self) -> OperationRoundResult:
+        """世界时钟只读检查：每次执行至多一个动作（一次返回点击或一轮读取）。
+
+        铁律：暂停/停止闸门在每个点击前；hud_back_intent 在点击前持久化；
+        跨 run 未验收意图 => 零点击；每次执行重新分类画面，绝不假设上一击结果；
+        点击后必须有界确认画面种类变成预期的下一种，否则停 back_unconfirmed；
+        绝不点回复/导航箭头/停止追踪/查看日程/X/tab/列表行。
+        """
+        if self._trust_input_blocked():
+            return self._clock_stop('paused_or_stopped')
+        self._clock_rounds += 1
+        if self._clock_rounds > self.CLOCK_MAX_ROUNDS:
+            return self._clock_stop('clock_budget')
+        screen = self.screenshot()
+        items = self._ocr_results(screen)
+        kind = self._classify_clock_screen(screen, items)
+        labels = [i.data for i in items]
+        log.info(f'时钟模式画面分类：{kind}')
+
+        if kind == 'WORLD':
+            return self._clock_read_world(screen, labels)
+        if kind in ('SCHEDULE_VIEW', 'MENU'):
+            return self._clock_back_step(screen, labels, kind)
+        # KNOCK_KNOCK_OPEN / UNKNOWN / 其他 => 只记录，零输入停手
+        self._passive_novelty('clock_unknown', f'clock screen {kind}', labels, frame=screen)
+        return self._clock_stop('clock_screen_unknown')
+
+    def _clock_read_world(self, screen, labels) -> OperationRoundResult:
+        """大世界：3 次 fresh 读（>=1s 间隔，零输入）要求时钟文字稳定，记原文。"""
+        reads = []
+        for _ in range(3):
+            if self._trust_input_blocked():
+                return self._clock_stop('paused_or_stopped')
+            time.sleep(1.0)
+            frame = self.screenshot()
+            reads.append((frame, self._clock_hud_texts(frame)))
+        weekday0, ampm0, hud0, tracked0 = reads[0][1]
+        stable = all(
+            r[1][0] == weekday0 and r[1][1] == ampm0 for r in reads
+        )
+        all_hud_labels = sorted({t for r in reads for t in r[1][2]})
+        if weekday0 is None or ampm0 is None or not stable:
+            try:
+                self._learn_history().record_event_observation(
+                    self._clock_run_id, 'hud_clock_unreadable',
+                    {'hud_labels': all_hud_labels})
+            except Exception:
+                pass
+            self._passive_novelty('world_hud_unreadable', 'hud unstable or missing',
+                                  all_hud_labels, frame=reads[-1][0])
+            return self._clock_stop('hud_unreadable')
+        frame = reads[-1][0]
+        ref = self._save_novelty_frame(frame, f'hud_{self._clock_run_id}')
+        try:
+            self._learn_history().record_event_observation(
+                self._clock_run_id, 'hud_clock',
+                {'weekday_text': weekday0,
+                 'ampm_text': ampm0,
+                 'hud_labels': hud0,
+                 'tracked_labels': tracked0,
+                 'period_mapping': 'unknown',
+                 'screen_kind': 'WORLD'},
+                evidence_ref=ref)
+        except Exception as exc:
+            log.warning(f'时钟模式 hud_clock 记录失败：{exc}')
+        novelty = self._learn_novelty()
+        novelty.observe('world_hud', 'world hud clock read', hud0 + tracked0, frame=frame)
+        log.info(f'时钟模式读取：{weekday0} / {ampm0}（period 映射未知，绝不推断）')
+        return self._clock_stop('hud_clock_read')
+
+    def _clock_back_step(self, screen, labels, kind: str) -> OperationRoundResult:
+        """日程视图/菜单：正向定位返回控件，单次守护点击，确认转移。"""
+        expected = {'SCHEDULE_VIEW': ('MENU', 'WORLD'), 'MENU': ('WORLD',)}[kind]
+        point = self._find_back_control(screen)
+        if point is None:
+            self._passive_novelty('clock_back_missing', f'{kind} back not identified',
+                                  labels, frame=screen)
+            return self._clock_stop('back_not_identified')
+        if self._clock_back_clicks >= self.CLOCK_MAX_BACK_CLICKS:
+            return self._clock_stop('clock_back_budget')
+        if self._clock_unacknowledged_back():
+            return self._clock_stop('unacknowledged_back_intent')
+
+        history = self._learn_history()
+        n = self._clock_back_clicks + 1
+        key = f'{self._clock_run_id}|{n}'
+        try:
+            history.record_event_observation(
+                self._clock_run_id, 'hud_back_intent',
+                {'from_kind': kind, 'point': [point.x, point.y]}, key=key)
+        except Exception as exc:
+            log.warning(f'时钟模式 hud_back_intent 持久化失败，零输入：{exc}')
+            return self._clock_stop('history_unwritable')
+
+        if self._trust_input_blocked():
+            return self._clock_stop('paused_or_stopped')
+        if not self._target_click(point, wait=sc.DIALOG_WAIT):
+            return self._clock_stop('paused_or_stopped')
+        self._clock_back_clicks = n
+
+        # 有界 fresh 读确认画面种类变成预期的下一种；确认不到 => 停，绝不二次点击
+        def _moved(frame) -> bool:
+            if self._trust_input_blocked():
+                return False
+            try:
+                items2 = self._ocr_results(frame)
+                return self._classify_clock_screen(frame, items2) in expected
+            except Exception:
+                return False
+
+        if not self._confirm_transition(_moved):
+            return self._clock_stop('back_unconfirmed')
+        try:
+            after = self.screenshot()
+            history.record_event_observation(
+                self._clock_run_id, 'hud_back_clicked',
+                {'from_kind': kind, 'to_kind': self._classify_clock_screen(
+                    after, self._ocr_results(after))},
+                evidence_ref=self._save_novelty_frame(after, f'back_{key}'),
+                key=key)
+        except Exception as exc:
+            log.warning(f'时钟模式 hud_back_clicked 记录失败：{exc}')
+        return self.round_retry('时钟继续', wait=1)
+
+    @node_from(from_name='时钟-读取', status='时钟停止')
+    @operation_node(name='时钟-结束', screenshot_before_round=False)
+    def clock_finish(self) -> OperationRoundResult:
+        """时钟模式终态：零输入（不点关闭、不点任何东西），只汇报。"""
+        message = '时钟模式结束'
+        if self.trust_stop_reason:
+            message += f'，停手原因 {self.trust_stop_reason}'
+        log.info(message)
+        return self.round_success(message)
+
+    @node_from(from_name='学习-回复循环', status='学习停止')
+    @node_from(from_name='学习-回复循环', status='学习完成')
+    @node_from(from_name='学习-查看日程', status='学习停止')
+    @node_from(from_name='学习-查看剩余邀约', status='学习停止')
+    @node_from(from_name='学习-联系人检查', status='学习停止')
+    @node_from(from_name='学习-新邀约', status='学习停止')
+    @node_from(from_name='学习-选时段', status='学习停止')
+    @node_from(from_name='学习-加入日程', status='学习停止')
+    @operation_node(name='学习-结束', screenshot_before_round=False)
+    def learn_finish(self) -> OperationRoundResult:
+        """学习模式终态：零输入（不点关闭、不点日程、不点邀约），只汇报。"""
+        message = '学习模式结束'
+        if self.trust_stop_reason:
+            message += f'，停手原因 {self.trust_stop_reason}'
+        log.info(message)
+        return self.round_success(message)
 
 
 def __debug() -> None:

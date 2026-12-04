@@ -1,0 +1,86 @@
+{
+ "ocr_texts": [
+  {
+   "text": "HOTPOT",
+   "x": 627,
+   "y": 2,
+   "width": 73,
+   "height": 25
+  },
+  {
+   "text": "NEW!",
+   "x": 75,
+   "y": 27,
+   "width": 65,
+   "height": 29
+  },
+  {
+   "text": "RESTAURATT",
+   "x": 629,
+   "y": 18,
+   "width": 71,
+   "height": 20
+  },
+  {
+   "text": "NE",
+   "x": 115,
+   "y": 68,
+   "width": 57,
+   "height": 47
+  },
+  {
+   "text": "邀约同行",
+   "x": 235,
+   "y": 60,
+   "width": 116,
+   "height": 38
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "自由同行",
+   "x": 120,
+   "y": 171,
+   "width": 91,
+   "height": 31
+  },
+  {
+   "text": "COFFCAFE",
+   "x": 1467,
+   "y": 270,
+   "width": 70,
+   "height": 28
+  },
+  {
+   "text": "南宫羽",
+   "x": 1001,
+   "y": 355,
+   "width": 75,
+   "height": 37
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8139
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/post_dialogue_check_analyze.json"
+}

@@ -14,6 +14,9 @@ from one_dragon_qt.widgets.app_setting.app_setting_flyout import AppSettingFlyou
 from one_dragon_qt.widgets.setting_card.spin_box_setting_card import (
     SpinBoxSettingCard,
 )
+from one_dragon_qt.widgets.setting_card.combo_box_setting_card import (
+    ComboBoxSettingCard,
+)
 from one_dragon_qt.widgets.setting_card.switch_setting_card import (
     SwitchSettingCard,
 )
@@ -43,6 +46,35 @@ class KnockKnockSettingFlyout(AppSettingFlyout):
         )
         layout.addWidget(self.continue_opt)
 
+        self.ben_trust_opt = SwitchSettingCard(
+            icon='', title='实验性：Ben 信赖赴约模式',
+            content='在「绳网 / 日程」选中本的当前约会后启动。'
+                    '日程不符、缺失或读不清时停手。实验性功能，默认关闭。',
+            margins=self.card_margins,
+        )
+        layout.addWidget(self.ben_trust_opt)
+
+        from one_dragon.base.config.config_item import ConfigItem
+
+        from .trust.profiles import BEN
+        self.ben_period_opt = ComboBoxSettingCard(
+            icon='', title='Ben 邀约时段',
+            content='用于已启用的邀约流程（上午/下午/夜晚）；赴约接手以当前日程为准。',
+            options_list=[ConfigItem(label=p, value=p) for p in BEN.periods],
+            margins=self.card_margins,
+        )
+        layout.addWidget(self.ben_period_opt)
+
+        self.quest_content = (
+            '实验性；开启=只跑同行任务，需要玩家先有待办卡片；默认关'
+        )
+        self.quest_opt = SwitchSettingCard(
+            icon='', title='实验性：同行任务模式',
+            content=self.quest_content,
+            margins=self.card_margins,
+        )
+        layout.addWidget(self.quest_opt)
+
     def init_config(self) -> None:
         config: KnockKnockConfig = self.ctx.run_context.get_config(
             app_id=const.APP_ID,
@@ -55,3 +87,16 @@ class KnockKnockSettingFlyout(AppSettingFlyout):
         self.continue_opt.init_with_adapter(
             get_prop_adapter(config, 'continue_after_trust_full'),
         )
+        self.ben_trust_opt.init_with_adapter(
+            get_prop_adapter(config, 'ben_trust_enabled'),
+        )
+        self.ben_period_opt.init_with_adapter(
+            get_prop_adapter(config, 'ben_trust_period'),
+        )
+        self.quest_opt.init_with_adapter(
+            get_prop_adapter(config, 'quest_runner_enabled'),
+        )
+        if bool(getattr(config, 'quest_allow_imported', False)):
+            self.quest_opt.setContent(
+                self.quest_content + ' ⚠ 配置文件已允许导入档案（quest_allow_imported），仅限你审核过的 JSON'
+            )

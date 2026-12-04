@@ -1,0 +1,337 @@
+"""Navigator 状态机测试：确定性二维假世界，不触碰游戏与真实睡眠。"""
+from __future__ import annotations
+
+from dataclasses import replace
+from unittest.mock import Mock
+
+import pytest
+
+from knock_knock_mac.quest.errors import ReasonCode
+from knock_knock_mac.quest.geometry import move_progress
+from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavStatus
+from knock_knock_mac.quest.observer import QuestObservation
+from knock_knock_mac.quest.profiles import QuestContactName, QuestProfile, QuestSource
+from knock_knock_mac.quest.screens import QuestScreen, classify
+from knock_knock_mac.quest.shift import Shift
+from tests.sim_world import Rect, SimWorld
+
+
+def profile() -> QuestProfile:
+    name = QuestContactName(text='露西', source=QuestSource.OBSERVED, origin='test')
+    return QuestProfile(
+        character_id='lucia',
+        event_id='event',
+        contact_names=(name,),
+        full_names=(name,),
+        card_title='',
+        meet_tracker_anchors=(),
+        arrival_intertitles=(),
+        steps=(),
+        exit_confirm_patterns=(),
+    )
+
+
+def run_world(world: SimWorld, config: NavConfig | None = None, sensors: object | None = None):
+    return Navigator(world.ports(), config=config, sensors=sensors or world.sensors()).navigate(profile())
+
+
+def assert_limits(result, config: NavConfig) -> None:
+    assert result.pulses <= config.max_pulses
+    assert result.elapsed <= config.max_seconds
+    assert worst_no_progress(result) <= config.max_no_progress
+
+
+def worst_no_progress(result) -> int:
+    worst = 0
+    count = 0
+    for row in result.log:
+        if row['kind'] not in ('primary', 'retry', 'forward', 'escape'):
+            continue
+        progress = 0.0
+        if row['status'] == 'moved' and row['theta_move'] is not None and row['b'] is not None:
+            progress = move_progress(row['d_px'], row['theta_move'], row['b'])
+        count = 0 if progress >= 1.5 else count + 1
+        worst = max(worst, count)
+    return worst
+
+
+def test_minimal_observation_is_world_companion() -> None:
+    observation = QuestObservation(
+        items=(),
+        option_icon_rows=(),
+        continue_arrow=None,
+        tracker_text='邀约同行',
+        toast_text=None,
+        hud_accompany=True,
+    )
+    assert classify(observation)[0] is QuestScreen.WORLD_COMPANION
+
+
+def test_straight_line_to_static_npc_focuses() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=80.0), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert_limits(result, cfg)
+
+
+def test_diagonal_wall_slide_still_reaches_npc() -> None:
+    """阶梯墙近似斜墙；日志前四脉冲位移 27.2/16.1/11.1/5.0，确实发生贴墙滑动。"""
+    walls = [Rect(25 + i * 3, 8 + i * 3, 28 + i * 3, 11 + i * 3) for i in range(10)]
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=85.0, npc_y=35.0, walls=walls), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert any(row['kind'] == 'sweep' for row in result.log)
+    assert_limits(result, cfg)
+
+
+def test_l_corridor_oscillation_finishes_focused_within_limits() -> None:
+    """该场景按实际行为应 focused：直接走廊线被横墙挡住，但贴墙位移可绕到开口。"""
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0, npc_y=-80.0, walls=[Rect(-50, -20, 70, -15)])
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert_limits(result, cfg)
+
+
+def test_kiosk_blocking_straight_line_escapes_by_sweep_then_focuses() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=100.0, walls=[Rect(40, -10, 55, 10)])
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert ReasonCode.PULSE_BLOCKED in result.signals
+    assert any(row['kind'] == 'sweep' and row['status'] == 'moved' for row in result.log)
+    assert_limits(result, cfg)
+
+
+def test_sealed_walls_end_blocked() -> None:
+    cfg = NavConfig()
+    world = SimWorld(
+        npc_x=100.0,
+        walls=[Rect(2, -500, 5, 500), Rect(-5, -500, -2, 500)],
+        sliding=False,
+    )
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.BLOCKED
+    assert_limits(result, cfg)
+
+
+def test_different_level_is_level_mismatch_not_focus_exhausted() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=10.0, level_mismatch=True), cfg)
+    assert result.status is NavStatus.LEVEL_MISMATCH
+    assert len(result.focus_table) == 10
+    assert_limits(result, cfg)
+
+
+def test_scripted_npc_route_then_stop_focuses() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=60.0, npc_route=[(90.0, 0.0)], npc_speed=2.0)
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert_limits(result, cfg)
+
+
+def test_npc_behind_camera_focuses_not_level_mismatch() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=40.0, heading=180.0, facing=180.0), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert result.status is not NavStatus.LEVEL_MISMATCH
+    assert_limits(result, cfg)
+
+
+def test_marker_missing_ten_seconds_once_waits_and_then_focuses() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0, marker_gaps=[(0.0, 9.5)], offscreen_meters=10.0)
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert ReasonCode.WAIT_NPC_SCRIPTED in result.signals
+    assert_limits(result, cfg)
+
+
+def test_marker_missing_forever_with_label_waits_three_ten_second_rounds() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0, marker_gaps=[(0.0, 999.0)], offscreen_meters=10.0)
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.LOST_TARGET
+    assert result.signals.count(ReasonCode.WAIT_NPC_SCRIPTED) == 3
+    assert result.pulses == 0
+    assert_limits(result, cfg)
+
+
+def test_marker_missing_forever_without_label_lost_after_three_rounds() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0, marker_gaps=[(0.0, 999.0)])
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.LOST_TARGET
+    assert result.pulses == 0
+    assert ReasonCode.WAIT_NPC_SCRIPTED not in result.signals
+    assert_limits(result, cfg)
+
+
+def test_correlated_heading_outlier_uses_h_est_and_still_focuses() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=60.0, npc_y=20.0, heading=180.0, facing=180.0, heading_noise=5.0, heading_outliers=True)
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert any(row['h_est'] is not None for row in result.log)
+    assert any(row['source'] == 'est' for row in result.log)
+    assert_limits(result, cfg)
+
+
+def test_twenty_percent_inertia_still_focuses() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=80.0, inertia=True), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert_limits(result, cfg)
+
+
+def test_foreign_screen_stops_without_any_later_joystick_pulse() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=100.0, foreign_after_calls=1)
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.UNSAFE_SCREEN
+    assert result.note == QuestScreen.DIALOGUE.value
+    assert world.joystick_calls == 1
+    assert_limits(result, cfg)
+
+
+def test_user_stop_at_pulse_n_prevents_more_pulses() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=100.0, stop_after_calls=1)
+    result = run_world(world, cfg)
+    assert result.status is NavStatus.USER_STOP
+    assert world.joystick_calls == 1
+    assert result.pulses == 1
+    assert_limits(result, cfg)
+
+
+def test_heading_unreadable_after_three_failed_probes() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0)
+    sensors = replace(world.sensors(), heading=lambda frames: None, shift=lambda a, b: Shift(0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1))
+    result = run_world(world, cfg, sensors)
+    assert result.status is NavStatus.HEADING_UNREADABLE
+    assert [row['kind'] for row in result.log].count('probe') == 3
+    assert_limits(result, cfg)
+
+
+def test_successful_heading_probe_continues_navigation() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0)
+    sensors = replace(world.sensors(), heading=lambda frames: None)
+    result = run_world(world, cfg, sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert any(row['kind'] == 'probe' and row['status'] == 'moved' for row in result.log)
+    assert_limits(result, cfg)
+
+
+def test_small_max_pulses_times_out_without_exceeding() -> None:
+    cfg = NavConfig(max_pulses=2)
+    result = run_world(SimWorld(npc_x=150.0), cfg)
+    assert result.status is NavStatus.TIMEOUT_NAV
+    assert result.pulses == 2
+    assert_limits(result, cfg)
+
+
+def test_small_max_seconds_times_out_without_exceeding() -> None:
+    cfg = NavConfig(max_seconds=2.5)
+    result = run_world(SimWorld(npc_x=150.0), cfg)
+    assert result.status is NavStatus.TIMEOUT_NAV
+    assert result.elapsed <= 2.5
+    assert_limits(result, cfg)
+
+
+def test_plain_label_forever_exhausts_ten_focus_entries() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=10.0, label_mode='plain'), cfg)
+    assert result.status is NavStatus.FOCUS_EXHAUSTED
+    assert len(result.focus_table) == 10
+    assert [item['family'] for item in result.focus_table] == ['A'] * 6 + ['B'] * 4
+    assert_limits(result, cfg)
+
+
+def test_joystick_false_is_input_failed() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=80.0, force_input_failure=True), cfg)
+    assert result.status is NavStatus.INPUT_FAILED
+    assert result.pulses == 0
+    assert_limits(result, cfg)
+
+
+def test_missing_required_port_raises_value_error() -> None:
+    world = SimWorld()
+    ports = world.ports()
+    ports.joystick = None
+    with pytest.raises(ValueError):
+        Navigator(ports, sensors=world.sensors())
+
+
+def test_ambiguous_once_remeasured_as_moved_counts_as_movement() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0)
+    calls = {'n': 0}
+
+    def shift_once(a, b):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            return Shift(0.0, 0.0, 1.0, 12.0, 0.0, 1.0, 1)
+        return world.shift_sensor(a, b)
+
+    result = run_world(world, cfg, replace(world.sensors(), shift=shift_once))
+    assert result.status is NavStatus.FOCUSED
+    assert result.log[0]['status'] == 'moved'
+    assert ReasonCode.SHIFT_AMBIGUOUS in result.signals
+    assert_limits(result, cfg)
+
+
+def test_ambiguous_twice_is_not_counted_as_movement() -> None:
+    cfg = NavConfig()
+    world = SimWorld(npc_x=80.0)
+    calls = {'n': 0}
+
+    def shift_twice(a, b):
+        calls['n'] += 1
+        if calls['n'] <= 2:
+            return Shift(0.0, 0.0, 1.0, 12.0, 0.0, 1.0, 1)
+        return world.shift_sensor(a, b)
+
+    result = run_world(world, cfg, replace(world.sensors(), shift=shift_twice))
+    assert result.log[0]['status'] == 'still'
+    assert result.log[0]['note'] == 'ambiguous_twice'
+    assert result.log[0]['d_px'] == 0.0
+    assert ReasonCode.SHIFT_AMBIGUOUS in result.signals
+    assert_limits(result, cfg)
+
+
+def test_every_log_row_has_required_columns() -> None:
+    result = run_world(SimWorld(npc_x=100.0, walls=[Rect(40, -10, 55, 10)]), NavConfig())
+    required = {
+        'pulse', 'kind', 'h', 'h_est', 'b', 'phi', 'joy_x2', 'joy_y2',
+        'd_px', 'theta_move', 'status', 'note', 'hold', 'radius', 'alpha', 'source',
+    }
+    assert result.log
+    assert all(required <= set(row) for row in result.log)
+    assert all(row['status'] in ('moved', 'still', 'ambiguous', 'sent') for row in result.log)
+
+
+def test_dropped_first_input_emits_retry_exactly_once_before_escape() -> None:
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=80.0, drop_first=True), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert ReasonCode.PULSE_NOT_MOVED in result.signals
+    kinds = [row['kind'] for row in result.log]
+    assert kinds[:2] == ['primary', 'retry']
+    assert kinds.count('retry') == 1
+    assert 'sweep' not in kinds
+    assert_limits(result, cfg)
+
+
+def test_click_and_now_ports_are_never_called() -> None:
+    world = SimWorld(npc_x=80.0)
+    ports = world.ports()
+    ports.click = Mock(return_value=True)
+    ports.now = Mock(return_value=0.0)
+    result = Navigator(ports, sensors=world.sensors()).navigate(profile())
+    assert result.status is NavStatus.FOCUSED
+    ports.click.assert_not_called()
+    ports.now.assert_not_called()

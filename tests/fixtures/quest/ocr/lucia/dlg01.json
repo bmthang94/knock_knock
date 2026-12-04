@@ -1,0 +1,34 @@
+{
+ "ocr_texts": [
+  {
+   "text": "绿编开站",
+   "x": 1635,
+   "y": 352,
+   "width": 62,
+   "height": 21
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "需要什么找族长要就好了，他会把东西带回来",
+   "x": 427,
+   "y": 869,
+   "width": 646,
+   "height": 40
+  },
+  {
+   "text": "直以来，都是这样的。",
+   "x": 1165,
+   "y": 867,
+   "width": 304,
+   "height": 44
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg01_analyze.json"
+}

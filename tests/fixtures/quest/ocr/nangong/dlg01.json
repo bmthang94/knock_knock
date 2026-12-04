@@ -1,0 +1,44 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "局促的业务员",
+   "x": 880,
+   "y": 728,
+   "width": 156,
+   "height": 40
+  },
+  {
+   "text": "啊！南宫小姐！您真的来了！这位是…？",
+   "x": 666,
+   "y": 869,
+   "width": 575,
+   "height": 40
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9998
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg01_analyze.json"
+}

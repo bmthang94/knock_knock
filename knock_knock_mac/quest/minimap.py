@@ -1,0 +1,263 @@
+"""小地图读数：裁剪、镜头朝向（黄色扇区）、目标星标（紫色）。纯函数，不碰游戏。
+
+已测常量（来源：本项目 `.od-test/nav_proto` 原型与 Phase 1 fixture，见 `plans/reports/prototype-261203-minimap-navigator.md`）：
+
+- ``MINIMAP_RECT = (1552, 153, 1762, 408)``：1920×1080 画面里的小地图外接矩形（210×255），
+  再非均匀缩放到 201×201（``MINIMAP_SIZE``）。
+- ``CENTER = (100, 100)``：默认采样圆心（计划里的假设值，原型也用它）。**实测它不是玩家位置**：7 张 fixture 里
+  橙色玩家箭头的质心为 ``PLAYER_CENTER ≈ (113.1, 102.2)``（标准差 1.7/1.0 px），偏右约 13 px。
+  以 PLAYER_CENTER 为圆心时半径 23/28 两圈读数 7/7 一致（≤3°），以 CENTER 为圆心只有 1/7，且朝向相差最多约 16°。
+  本模块的默认值保持 CENTER（与原型和计划一致），``camera_heading``/``target_bearing`` 接受 ``center`` 参数；
+  是否改用 PLAYER_CENTER 由后续阶段决定（见 plans/reports/phase-03-contract.md）。
+- 小地图固定朝北，不随镜头旋转（14 组只转镜头的对照，背景位移 ≤ 0.09 px，旋转 ≤ 0.09°）。
+- 朝向读法的思路与数值参数取自 Bagel 文档 ``docs/heading.md`` 的算法描述（只用思路和数字，没有复制其代码）：
+  HSV 色相 14..34 且按 S*V 加权；以 CENTER 为圆心、半径 23/28 的圆各按 1° 步长采 360 点；
+  117 点滑窗取最大和，并列时取连续并列段中点，再加 58°；两圈相差 ≤ 3° 才采信，
+  否则依次加半径 24、30、22、26、25、27、29、31、32、33，至少三个读数落在同一候选 4° 内才采信。
+  与该文档不同：读不出一致结果时返回 ``None``，不输出"全部读数平均值"；另加"能量集中度"和"对比度"检查，
+  避免整圈同色的墙面被当成扇区。
+- 标记点：紫色 HSV (135..179, S≥70, V≥90)，限制在半径 96 的圆盘内；霍夫圆半径 6..18，取最大者；
+  半径 <7 视为小圆点（导航虚线）不采用；距圆心 ≥ 62 记为 ``edge``，否则 ``inside``（原型实测值）。
+- 角度统一：正右 0°，逆时针增加，范围 [0, 360)。
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, Iterable, Literal
+
+import cv2
+import numpy as np
+
+MINIMAP_RECT: tuple[int, int, int, int] = (1552, 153, 1762, 408)
+MINIMAP_SIZE = 201
+CENTER: tuple[float, float] = (100.0, 100.0)
+PLAYER_CENTER: tuple[float, float] = (113.1, 102.2)
+
+HEADING_MAX_SPREAD = 8.0
+MARKER_STABLE_PX = 6.0
+MARKER_EDGE_RADIUS = 62.0
+
+_HUE_RANGE = (14, 34)
+_WINDOW = 117
+_HALF_WINDOW = 58
+_FIRST_RADII = (23, 28)
+_EXTRA_RADII = (24, 30, 22, 26, 25, 27, 29, 31, 32, 33)
+_PAIR_TOLERANCE = 3.0
+_GROUP_TOLERANCE = 4.0
+_MIN_CONCENTRATION = 0.4
+_MIN_CONTRAST = 1.5
+_MIN_MEDIAN_READINGS = 3
+
+_PURPLE_LOW = (135, 70, 90)
+_PURPLE_HIGH = (179, 255, 255)
+_DISC_RADIUS = 96
+_MARKER_MIN_RADIUS = 6
+_MARKER_MAX_RADIUS = 18
+_MARKER_MIN_ACCEPT_RADIUS = 7
+
+
+@dataclass(frozen=True)
+class Marker:
+    """目标星标在 201×201 小地图里的位置；kind 为 ``inside`` 或 ``edge``（贴边）。"""
+
+    x: float
+    y: float
+    kind: Literal['inside', 'edge']
+
+
+def angle_delta(a: float, b: float) -> float:
+    """从 a 转到 b 的最短有向角差，范围 [-180, 180)。"""
+    return (b - a + 180.0) % 360.0 - 180.0
+
+
+def crop_minimap(frame: Any) -> np.ndarray:
+    """从 1920×1080 BGR 画面裁出小地图并缩放为 201×201（BGR）。"""
+    x1, y1, x2, y2 = MINIMAP_RECT
+    if frame is None or getattr(frame, 'ndim', 0) != 3 or frame.shape[0] < y2 or frame.shape[1] < x2:
+        raise ValueError('需要 1920×1080 的 BGR 画面')
+    return resize_minimap(frame[y1:y2, x1:x2])
+
+
+def resize_minimap(raw: np.ndarray) -> np.ndarray:
+    """把 210×255 的原始裁剪缩放为 201×201；已经是 201×201 则原样返回。"""
+    if raw.shape[:2] == (MINIMAP_SIZE, MINIMAP_SIZE):
+        return raw
+    return cv2.resize(raw, (MINIMAP_SIZE, MINIMAP_SIZE), interpolation=cv2.INTER_LINEAR)
+
+
+def as_minimap(image: Any) -> np.ndarray:
+    """接受整屏画面、210×255 原始裁剪或 201×201 小地图，统一成 201×201 BGR。"""
+    if image is None or getattr(image, 'ndim', 0) != 3:
+        raise ValueError('需要 BGR 三通道图像')
+    height, width = image.shape[:2]
+    if (height, width) == (MINIMAP_SIZE, MINIMAP_SIZE):
+        return image
+    if height >= MINIMAP_RECT[3] and width >= MINIMAP_RECT[2]:
+        return crop_minimap(image)
+    return resize_minimap(image)
+
+
+def _ring_scores(score: np.ndarray, radius: int, center: tuple[float, float] = CENTER) -> np.ndarray | None:
+    theta = np.deg2rad(np.arange(360))
+    xs = np.round(center[0] + radius * np.cos(theta)).astype(int)
+    ys = np.round(center[1] - radius * np.sin(theta)).astype(int)
+    if xs.min() < 0 or ys.min() < 0 or xs.max() >= MINIMAP_SIZE or ys.max() >= MINIMAP_SIZE:
+        return None
+    return score[ys, xs]
+
+
+def _ring_reading(ring: np.ndarray | None) -> float | None:
+    """一圈采样的扇区中线朝向；整圈无分、能量不集中或对比不足时返回 None。"""
+    if ring is None:
+        return None
+    total = float(ring.sum())
+    if total <= 0.0:
+        return None
+    wrapped = np.concatenate([ring, ring[:_WINDOW - 1]])
+    cumulative = np.concatenate([[0.0], np.cumsum(wrapped)])
+    sums = cumulative[_WINDOW:_WINDOW + 360] - cumulative[:360]
+    best = float(sums.max())
+    if best <= 0.0:
+        return None
+    tied = np.flatnonzero(sums >= best - 1e-9)
+    if len(tied) == 360:
+        start = 0
+    else:
+        tied_set = {int(v) for v in tied}
+        first = int(tied[0])
+        while (first - 1) % 360 in tied_set:
+            first = (first - 1) % 360
+        length = 0
+        while (first + length) % 360 in tied_set:
+            length += 1
+        start = (first + length // 2) % 360
+    if best / total < _MIN_CONCENTRATION:
+        return None
+    outside = (total - best) / (360 - _WINDOW)
+    if (best / _WINDOW) < _MIN_CONTRAST * outside:
+        return None
+    return float((start + _HALF_WINDOW) % 360)
+
+
+def _vector_mean(angles: Iterable[float]) -> float:
+    values = list(angles)
+    x = sum(math.cos(math.radians(a)) for a in values)
+    y = sum(math.sin(math.radians(a)) for a in values)
+    return math.degrees(math.atan2(y, x)) % 360.0
+
+
+def camera_heading(img: Any, center: tuple[float, float] = CENTER) -> float | None:
+    """镜头朝向（度，0=右，逆时针）；读不到或不可信返回 None。
+
+    img 可以是整屏画面、210×255 原始裁剪或 201×201 小地图（BGR）；center 为采样圆心（201 坐标）。
+    """
+    try:
+        mini = as_minimap(img)
+    except ValueError:
+        return None
+    hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
+    hue = hsv[:, :, 0]
+    mask = (hue >= _HUE_RANGE[0]) & (hue <= _HUE_RANGE[1])
+    score = np.where(mask, hsv[:, :, 1].astype(np.float64) * hsv[:, :, 2].astype(np.float64), 0.0)
+    if not score.any():
+        return None
+    readings: list[float] = []
+    for radius in _FIRST_RADII:
+        reading = _ring_reading(_ring_scores(score, radius, center))
+        if reading is not None:
+            readings.append(reading)
+    if len(readings) == 2 and abs(angle_delta(readings[0], readings[1])) <= _PAIR_TOLERANCE:
+        return _vector_mean(readings)
+    for radius in _EXTRA_RADII:
+        reading = _ring_reading(_ring_scores(score, radius, center))
+        if reading is not None:
+            readings.append(reading)
+        for candidate in readings:
+            group = [r for r in readings if abs(angle_delta(candidate, r)) <= _GROUP_TOLERANCE]
+            if len(group) >= 3:
+                return _vector_mean(group)
+    return None
+
+
+def heading_median(frames: Iterable[Any], center: tuple[float, float] = CENTER) -> tuple[float, float] | None:
+    """多帧朝向的圆周中位数 ``(heading, spread)``；少于 3 个有效读数或 spread > 8° 返回 None。"""
+    readings: list[float] = []
+    for frame in frames:
+        reading = camera_heading(frame, center)
+        if reading is None:
+            return None
+        readings.append(reading)
+    if len(readings) < _MIN_MEDIAN_READINGS:
+        return None
+    anchor = _vector_mean(readings)
+    deltas = sorted(angle_delta(anchor, r) for r in readings)
+    spread = deltas[-1] - deltas[0]
+    if spread > HEADING_MAX_SPREAD:
+        return None
+    middle = len(deltas) // 2
+    median = deltas[middle] if len(deltas) % 2 else (deltas[middle - 1] + deltas[middle]) / 2.0
+    return (anchor + median) % 360.0, float(spread)
+
+
+def purple_mask(mini: np.ndarray) -> np.ndarray:
+    """紫色星标与导航虚线的掩码（只在小地图圆盘内）。"""
+    hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, np.array(_PURPLE_LOW), np.array(_PURPLE_HIGH))
+    yy, xx = np.ogrid[:MINIMAP_SIZE, :MINIMAP_SIZE]
+    mask[((xx - CENTER[0]) ** 2 + (yy - CENTER[1]) ** 2) > _DISC_RADIUS ** 2] = 0
+    return mask
+
+
+def find_marker(img: Any) -> Marker | None:
+    """找目标星标；没有或半径过小（只是虚线圆点）返回 None。"""
+    try:
+        mini = as_minimap(img)
+    except ValueError:
+        return None
+    circles = cv2.HoughCircles(
+        purple_mask(mini), cv2.HOUGH_GRADIENT, dp=1, minDist=20,
+        param1=100, param2=10, minRadius=_MARKER_MIN_RADIUS, maxRadius=_MARKER_MAX_RADIUS,
+    )
+    if circles is None:
+        return None
+    x, y, radius = max(circles[0], key=lambda c: c[2])
+    if radius < _MARKER_MIN_ACCEPT_RADIUS:
+        return None
+    distance = math.hypot(float(x) - CENTER[0], float(y) - CENTER[1])
+    return Marker(float(x), float(y), 'edge' if distance >= MARKER_EDGE_RADIUS else 'inside')
+
+
+def marker_stable(m1: Marker | None, m2: Marker | None) -> bool:
+    """两次读数都有且相距小于 6 px。"""
+    if m1 is None or m2 is None:
+        return False
+    return math.hypot(m1.x - m2.x, m1.y - m2.y) < MARKER_STABLE_PX
+
+
+def target_bearing(marker: Marker, center: tuple[float, float] = CENTER) -> float:
+    """目标方位（度，0=右，逆时针，范围 [0,360)），小地图朝北且 y 轴向下。"""
+    return math.degrees(math.atan2(-(marker.y - center[1]), marker.x - center[0])) % 360.0
+
+
+def estimate_player_center(img: Any) -> tuple[float, float] | None:
+    """玩家箭头（橙黄色、饱和度高、带黑边）质心，201 坐标；找不到返回 None。
+
+    只在 CENTER 附近的窗口 (x 80..145, y 70..135) 里找最大的连通块，色相 10..32、S≥140、V≥170。
+    """
+    try:
+        mini = as_minimap(img)
+    except ValueError:
+        return None
+    hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    mask = ((hue >= 10) & (hue <= 32) & (sat >= 140) & (val >= 170)).astype(np.uint8)
+    window = np.zeros_like(mask)
+    window[70:135, 80:145] = 1
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(mask * window)
+    if count < 2:
+        return None
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[best, cv2.CC_STAT_AREA] < 100:
+        return None
+    return float(centroids[best][0]), float(centroids[best][1])

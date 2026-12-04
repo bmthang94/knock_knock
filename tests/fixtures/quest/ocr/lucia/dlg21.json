@@ -1,0 +1,55 @@
+{
+ "ocr_texts": [
+  {
+   "text": "猫草水猫草水",
+   "x": 1413,
+   "y": 279,
+   "width": 259,
+   "height": 69
+  },
+  {
+   "text": "COFF CAFE",
+   "x": 1367,
+   "y": 373,
+   "width": 166,
+   "height": 47
+  },
+  {
+   "text": "汀曼特团",
+   "x": 1391,
+   "y": 431,
+   "width": 95,
+   "height": 34
+  },
+  {
+   "text": "Tin Master's Special",
+   "x": 1335,
+   "y": 462,
+   "width": 204,
+   "height": 35
+  },
+  {
+   "text": "+#20",
+   "x": 1349,
+   "y": 720,
+   "width": 66,
+   "height": 41
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "等回去后，我就要把它记在本子上，还要加上「绳匠特别认证」标签！",
+   "x": 467,
+   "y": 868,
+   "width": 969,
+   "height": 43
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg21_analyze.json"
+}

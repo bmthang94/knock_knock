@@ -1,0 +1,35 @@
+{
+ "source": "real PlayCover frame (.od-test/evidence/30_back_2.png), UID-masked, normal world HUD 星期一/AM New Eridu; OCR re-run offline in OD venv",
+ "screen": "live_hud_world",
+ "size": [
+  1920,
+  1080
+ ],
+ "ocr": [
+  {
+   "text": "星期一",
+   "x": 281,
+   "y": 78
+  },
+  {
+   "text": "NE",
+   "x": 145,
+   "y": 91
+  },
+  {
+   "text": "AM New Eridu",
+   "x": 289,
+   "y": 112
+  },
+  {
+   "text": "前往回流区继续调查",
+   "x": 218,
+   "y": 187
+  },
+  {
+   "text": "【点击】继续剧情",
+   "x": 197,
+   "y": 222
+  }
+ ]
+}
