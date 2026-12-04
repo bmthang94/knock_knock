@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Iterable, Literal
 
 import cv2
@@ -226,6 +227,145 @@ def find_marker(img: Any) -> Marker | None:
         return None
     distance = math.hypot(float(x) - CENTER[0], float(y) - CENTER[1])
     return Marker(float(x), float(y), 'edge' if distance >= MARKER_EDGE_RADIUS else 'inside')
+
+
+
+
+class MarkerElevation(str, Enum):
+    """目标头像标记的层级箭头；只有向上已实测，向下从未见过，绝不猜测。"""
+
+    UP = 'up'
+    NONE = 'none'
+    UNKNOWN = 'unknown'
+
+
+# 下列阈值只用 2026-12-04 的 6 张可确定标签裁剪校准；样本很少，宁可 UNKNOWN 也不猜 UP。
+_AVATAR_RING_MIN_COVERAGE = 32
+_AVATAR_RING_MIN_PIXELS = 200
+_AVATAR_RING_MIN_RADIUS = 16
+_AVATAR_RING_MAX_RADIUS = 40
+_AVATAR_COMPONENT_MIN_AREA = 1500
+_AVATAR_COMPONENT_MIN_PURPLE = 300
+_ARROW_SAT_MAX = 60
+_ARROW_VAL_MIN = 200
+_ARROW_AREA_MIN = 25
+_ARROW_WIDTH_RANGE = (4, 10)
+_ARROW_HEIGHT_RANGE = (7, 15)
+_ARROW_X_RANGE = (12, 32)
+_ARROW_Y_RANGE = (8, 32)
+_ARROW_CENTROID_X_MIN = 14.0
+_ARROW_CENTROID_Y_MIN = 13.0
+
+
+def _avatar_component_center(mask: np.ndarray, hx: float, hy: float) -> tuple[float, float] | None:
+    """用膨胀后的紫色连通块修正霍夫圆心；碎片被玩家箭头挡住时允许没有。"""
+    dilated = cv2.dilate(mask, np.ones((7, 7), np.uint8))
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(dilated, 8)
+    best: tuple[float, float, float] | None = None
+    for index in range(1, count):
+        x, y, width, height, area = stats[index]
+        if not (35 <= width <= 90 and 35 <= height <= 90 and area >= _AVATAR_COMPONENT_MIN_AREA):
+            continue
+        if not 0.65 <= width / height <= 1.4:
+            continue
+        component = labels == index
+        purple = int((component & (mask > 0)).sum())
+        if purple < _AVATAR_COMPONENT_MIN_PURPLE:
+            continue
+        cx, cy = centroids[index]
+        distance = math.hypot(float(cx) - hx, float(cy) - hy)
+        if distance <= 20.0 and (best is None or distance < best[0]):
+            best = (distance, float(cx), float(cy))
+    if best is None:
+        return None
+    return best[1], best[2]
+
+
+def _find_avatar_ring(img: np.ndarray) -> tuple[float, float, float] | None:
+    """在任意大小裁剪里找紫色头像环；证据不足返回 None。"""
+    if img is None or getattr(img, 'ndim', 0) != 3 or img.shape[0] < 40 or img.shape[1] < 40:
+        return None
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, np.array(_PURPLE_LOW), np.array(_PURPLE_HIGH))
+    circles = cv2.HoughCircles(
+        mask, cv2.HOUGH_GRADIENT, dp=1, minDist=30,
+        param1=100, param2=10,
+        minRadius=_AVATAR_RING_MIN_RADIUS, maxRadius=_AVATAR_RING_MAX_RADIUS,
+    )
+    if circles is None:
+        return None
+    height, width = mask.shape
+    yy, xx = np.ogrid[:height, :width]
+    best: tuple[float, float, float, float] | None = None
+    for raw_x, raw_y, raw_radius in circles[0]:
+        x, y, radius = float(raw_x), float(raw_y), float(raw_radius)
+        hits = 0
+        samples = 0
+        for degree in range(0, 360, 5):
+            sx = int(round(x + radius * math.cos(math.radians(degree))))
+            sy = int(round(y + radius * math.sin(math.radians(degree))))
+            if 0 <= sx < width and 0 <= sy < height:
+                samples += 1
+                hits += int(mask[max(0, sy - 1):sy + 2, max(0, sx - 1):sx + 2].max() > 0)
+        distance_map = np.sqrt((xx - x) ** 2 + (yy - y) ** 2)
+        annulus_pixels = int(((distance_map >= radius - 4) & (distance_map <= radius + 4) & (mask > 0)).sum())
+        if hits < _AVATAR_RING_MIN_COVERAGE or annulus_pixels < _AVATAR_RING_MIN_PIXELS:
+            continue
+        score = float(hits * 10 + annulus_pixels)
+        if best is None or score > best[0]:
+            best = (score, x, y, radius)
+    if best is None:
+        return None
+    _, x, y, radius = best
+    component_center = _avatar_component_center(mask, x, y)
+    if component_center is not None:
+        x, y = component_center
+    return x, y, radius
+
+
+def _has_lower_right_up_arrow(img: np.ndarray, center_x: float, center_y: float) -> bool:
+    """检查头像右下角的白色小箭头；脸的大片白色因位置不符合而被排除。"""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    height, width = img.shape[:2]
+    yy, xx = np.ogrid[:height, :width]
+    dx = xx - center_x
+    dy = yy - center_y
+    region = (
+        (dx >= _ARROW_X_RANGE[0]) & (dx <= _ARROW_X_RANGE[1])
+        & (dy >= _ARROW_Y_RANGE[0]) & (dy <= _ARROW_Y_RANGE[1])
+    )
+    white = (hsv[:, :, 1] < _ARROW_SAT_MAX) & (hsv[:, :, 2] >= _ARROW_VAL_MIN) & region
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(white.astype(np.uint8), 8)
+    for index in range(1, count):
+        x, y, blob_width, blob_height, area = stats[index]
+        if area < _ARROW_AREA_MIN:
+            continue
+        if not (_ARROW_WIDTH_RANGE[0] <= blob_width <= _ARROW_WIDTH_RANGE[1]):
+            continue
+        if not (_ARROW_HEIGHT_RANGE[0] <= blob_height <= _ARROW_HEIGHT_RANGE[1]):
+            continue
+        cx = float(centroids[index][0]) - center_x
+        cy = float(centroids[index][1]) - center_y
+        if cx >= _ARROW_CENTROID_X_MIN and cy >= _ARROW_CENTROID_Y_MIN:
+            return True
+    return False
+
+
+def read_marker_elevation(img: Any) -> MarkerElevation:
+    """读取目标头像标记的层级箭头。
+
+    只有“目标高于玩家”的白色上箭头有一次以上实测；找不到紫色头像环、图像不可用或证据不确定时
+    返回 ``UNKNOWN``。同层无箭头返回 ``NONE``。向下箭头从未出现，本函数绝不返回 DOWN。
+    """
+    if img is None or getattr(img, 'ndim', 0) != 3 or img.shape[2] != 3:
+        return MarkerElevation.UNKNOWN
+    ring = _find_avatar_ring(img)
+    if ring is None:
+        return MarkerElevation.UNKNOWN
+    x, y, _ = ring
+    if _has_lower_right_up_arrow(img, x, y):
+        return MarkerElevation.UP
+    return MarkerElevation.NONE
 
 
 def marker_stable(m1: Marker | None, m2: Marker | None) -> bool:
