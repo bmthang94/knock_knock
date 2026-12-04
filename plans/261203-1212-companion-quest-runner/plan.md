@@ -169,17 +169,19 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Baseline and evidence](./phase-01-baseline-and-evidence.md) | Pending |
-| 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Pending |
-| 3 | [Vision primitives](./phase-03-vision-primitives.md) | Pending |
-| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Pending |
-| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Pending |
-| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Pending |
-| 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Pending |
-| 8 | [App integration](./phase-08-app-integration.md) | Pending |
-| 9 | [Live verification](./phase-09-live-verification.md) | Pending |
-| 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Pending (tuỳ chọn) |
-| 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked |
+| 1 | [Baseline and evidence](./phase-01-baseline-and-evidence.md) | Implemented offline (live-unverified) |
+| 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Implemented offline (live-unverified) |
+| 3 | [Vision primitives](./phase-03-vision-primitives.md) | Implemented offline (live-unverified) |
+| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Implemented offline (live-unverified) |
+| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Implemented offline (live-unverified) |
+| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Implemented offline (live-unverified) |
+| 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Implemented offline (live-unverified) |
+| 8 | [App integration](./phase-08-app-integration.md) | Implemented offline (live-unverified) |
+| 9 | [Live verification](./phase-09-live-verification.md) | In progress (partial live; runner not yet run live) |
+| 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
+| 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
+
+Phase 2b (Nangong Yu feather-sun profile) done offline; see plans/reports/phase-02b-feather-sun-profile.md
 
 Thứ tự lõi: 1 → 2 → (3 ‖ 5) → 4 (cần 3) → 6 (cần 3,4,5) → 7 (cần 6) → 8 (cần 7) → 9 (cần 8). Phase 10 là tuỳ chọn, cần 2 và 8. Phase 11 cần 8 nhưng bị chặn tới khi main sửa/merge luồng mời; phase này không chặn quest-only. Phase 9 phần quest-only phải chạy trước phase-11; sau phase-11 quest chỉ chạy qua một-lượt-đủ. Lõi v1 = 53h; Phase 10 thêm 4h tuỳ chọn; Phase 11 thêm 4h cho bước ghép nối. Phase 6 cũ 6h được tách thành Phase 6 = 4h (máy trạng thái/hội thoại/vòng nhiều nhiệm vụ) và Phase 7 = 2h (runlog/resume) vì phần đầu chiếm khối lượng chính còn runlog/resume hẹp nhưng cần test đóng ngang riêng. Handoff cũ trong `plans/handoffs/` nếu có thể dùng số phase trước r7; ở đó Phase 7/8/9/10 cũ tương ứng Phase 8/9/10/11 hiện tại.
 
