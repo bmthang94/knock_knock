@@ -124,3 +124,9 @@ Quy ước tên: `YYYYMMDD_HHMMSS_<character>_<stage>_<runid>.png` cho ảnh; `<
 ## Gap từ hồ sơ `nangong_feather_sun` (2026-12-04)
 
 - [ ] Runner hiện nhận diện được intertitle `太阳完全沉入了海中，天边只余一抹残红。` nhờ neo trong hồ sơ, nhưng chỉ click vào mũi tên đã nhận diện; chưa có cơ chế profile-only để click giữa màn hình cho một intertitle có tên. Cần quyết định/thay đổi core trước khi chạy tự động hồ sơ này (phase liên quan: 6, 7, 9).
+
+## Sau khi lên cấp Trust (2026-12-04, Nangong Yu `天使长的假日`)
+
+- [ ] Bước nhận thưởng Trust: sau khi sự kiện lên cấp xong, mở Knock Knock, bấm biểu tượng mặt cười trên thẻ liên hệ (khoảng (1478,505)) mở bảng `信赖奖励`, bấm `领取` cạnh dòng `提升信赖至『亲近』可领取` (khoảng (1262,452)), xác nhận hộp `获得` bằng `确认` (khoảng (980,776)), đóng bảng bằng X (khoảng (1472,180)). Phần thưởng thật: 30 菲林 + 翎羽无瑕 + 10000 丁尼. Kết quả quan sát: dòng đó chuyển sang `已领取`; chưa có fixture, chưa viết vào plugin. Cần chỉ lấy thưởng khi dòng tương ứng ghi `可领取` và nút `领取` bật (phase liên quan: 6, 9).
+- [ ] Dấu chấm than đỏ trên avatar/biểu tượng Trust của Knock Knock báo có thưởng hoặc nâng cấp chưa xem; nhận dạng được thì dùng làm tín hiệu đã lên cấp (chưa kiểm).
+- [ ] Mũi tên tầng (`read_marker_elevation`) chỉ mới đọc được `up` với mục tiêu ở tầng cao; chưa dùng trong `navigator.py`. Điều hướng lên sân thượng quán cà phê (cầu thang sắt ở 光映广场) phải do người đưa tới chân cầu thang vì bộ điều hướng tự động kẹt (xem `plans/reports/nav-heading-analysis-261204.md`).
