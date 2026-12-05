@@ -482,6 +482,11 @@ class QuestRunLog:
         inner_screenshot = ports.screenshot
         inner_ocr = ports.ocr
 
+        def event_sink(kind: str, fields: dict[str, Any]) -> bool:
+            return self._write_safe(kind, **fields)
+
+        ports.input_context['_event_sink'] = event_sink
+
         def screenshot() -> Any:
             frame = inner_screenshot()
             self._last_frame = frame
@@ -520,8 +525,10 @@ class QuestRunLog:
                 return False
             if not self._flush_pending('next_input'):
                 return False
-            nav_meta = dict(ports.input_context)
-            ports.input_context.clear()
+            nav_meta = {key: value for key, value in ports.input_context.items() if not key.startswith('_')}
+            for key in tuple(ports.input_context):
+                if not key.startswith('_'):
+                    del ports.input_context[key]
             intent_id = self._write_input(
                 'joystick', None, None,
                 params=[x2, y2, move_time, hold_time],
@@ -529,6 +536,7 @@ class QuestRunLog:
             )
             if intent_id is None:
                 return False
+            ports.input_context['_last_intent_id'] = intent_id
             ok = bool(inner_joystick(x2, y2, move_time, hold_time))
             self._write_safe('result', intent_id=intent_id, ok=ok, ack='port')
             return ok

@@ -26,6 +26,7 @@ from .geometry import (
 from .minimap import (
     PLAYER_CENTER,
     Marker,
+    camera_heading,
     find_marker,
     heading_median,
     marker_stable,
@@ -318,6 +319,17 @@ class Navigator:
         except _Stop as stop:
             status = stop.status
             note = stop.note
+        counts: dict[str, dict[str, int]] = {}
+        for row in self.log:
+            kind_counts = counts.setdefault(str(row.get('kind')), {})
+            pulse_state = str(row.get('status'))
+            kind_counts[pulse_state] = kind_counts.get(pulse_state, 0) + 1
+        self._event('nav_stop', {
+            'status': status.value,
+            'note': note,
+            'pulses': self.pulses,
+            'pulse_states': counts,
+        })
         return NavResult(
             status=status,
             pulses=self.pulses,
@@ -379,6 +391,22 @@ class Navigator:
             self._sleep(step)
             remaining -= step
 
+    def _event(self, kind: str, fields: dict[str, Any]) -> None:
+        sink = self.ports.input_context.get('_event_sink')
+        if callable(sink):
+            sink(kind, fields)
+
+    @staticmethod
+    def _marker_fields(marker: Marker | None) -> dict[str, Any] | None:
+        if marker is None:
+            return None
+        return {'x': marker.x, 'y': marker.y, 'kind': marker.kind}
+
+    def _heading_one(self, frame: Any) -> float | None:
+        if hasattr(frame, 'heading'):
+            return float(frame.heading) % 360.0
+        return camera_heading(frame)
+
     def _send(
         self,
         kind: str,
@@ -397,7 +425,9 @@ class Navigator:
         if self.elapsed + self.cfg.pulse_move + hold + self.cfg.settle > self.cfg.max_seconds:
             raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
         marker = self._nav_marker
-        self.ports.input_context.clear()
+        for key in tuple(self.ports.input_context):
+            if not key.startswith('_'):
+                del self.ports.input_context[key]
         self.ports.input_context.update({
             'nav_kind': kind,
             'alpha': alpha,
@@ -424,6 +454,8 @@ class Navigator:
         distance: float | None = None
         theta: float | None = None
         note = ''
+        ambiguous_retry = False
+        ambiguous_unresolved = False
         if kind not in ('focus_a', 'focus_b'):
             shift = self.sensors.shift(pre.frame, post)
             state = classify_move(shift)
@@ -432,12 +464,14 @@ class Navigator:
                 self._sleep(self.cfg.ambiguous_wait)
                 post2 = self.ports.screenshot()
                 shift2 = self.sensors.shift(pre.frame, post2)
+                ambiguous_retry = True
                 if classify_move(shift2) is not MoveState.AMBIGUOUS:
                     shift = shift2
                     state = classify_move(shift2)
                     post = post2
                 else:
                     state = MoveState.STILL
+                    ambiguous_unresolved = True
                     note = 'ambiguous_twice'
             distance = math.hypot(shift.dx, shift.dy)
             theta = theta_move(shift)
@@ -467,6 +501,28 @@ class Navigator:
             'facing_world': self.facing_world,
             'target_bearing': self.last_target_bearing,
             'facing_error': self.last_facing_error,
+        })
+        progress = None
+        if state is MoveState.MOVED and distance is not None and theta is not None and b is not None:
+            progress = move_progress(distance, theta, b)
+        marker_before = self.sensors.marker(pre.frame)
+        marker_after = self.sensors.marker(post)
+        intent_id = self.ports.input_context.get('_last_intent_id')
+        self._event('pulse_outcome', {
+            'intent_id': intent_id if isinstance(intent_id, int) else None,
+            'pulse_index': self.pulses,
+            'nav_kind': kind,
+            'state': state.value if state is not None else None,
+            'shift_d_px': distance,
+            'theta_deg': theta,
+            'progress_px': progress,
+            'shift_ok': None if state is None else not ambiguous_unresolved,
+            'ambiguous_retry': ambiguous_retry,
+            'heading_before_deg': h,
+            'heading_after_deg': self._heading_one(post),
+            'marker_before': self._marker_fields(marker_before),
+            'marker_after': self._marker_fields(marker_after),
+            'elapsed_s': self.elapsed,
         })
         return _Pulse(state, shift, distance, theta, post)
 
