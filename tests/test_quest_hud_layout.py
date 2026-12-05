@@ -84,3 +84,8 @@ def test_orange_billboard_does_not_mask_accompany_layout() -> None:
     if not path.exists():
         pytest.skip('local masked fixture absent')
     assert detect_hud_layout(read_frame(path.name)) is HudLayout.ACCOMPANY
+
+
+def test_tan_minimap_patch_does_not_mask_accompany_layout() -> None:
+    """2026-12-05 pier frame：低饱和橙褐小地图碎块不是玩家箭头。"""
+    assert detect_hud_layout(read_frame('R05_hud_accompany_tan_minimap_masked.png')) is HudLayout.ACCOMPANY

@@ -115,6 +115,9 @@ def _orange_centroid_near(frame: np.ndarray, expected: tuple[float, float]) -> t
         # 碰到搜索窗边界的橙色大块是场景招牌/广告，不是小地图里的玩家箭头。
         if x == 0 or y == 0 or x + width >= x2 - x1 or y + height >= y2 - y1:
             continue
+        pixels = hsv[_labels == index]
+        if float(pixels[:, 1].mean()) < 140.0 or float(pixels[:, 2].mean()) < 150.0:
+            continue
         if best is None or int(area) > best[0]:
             best = (int(area), x1 + float(centroids[index][0]), y1 + float(centroids[index][1]))
     if best is None:
