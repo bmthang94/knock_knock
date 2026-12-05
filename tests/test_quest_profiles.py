@@ -5,9 +5,9 @@ from knock_knock_mac.quest.profile_loader import load_bundled_profiles
 from knock_knock_mac.quest.profiles import QuestSource
 
 
-def test_bundled_profiles_load_two_expected_events() -> None:
+def test_bundled_profiles_load_expected_events() -> None:
     profiles = load_bundled_profiles()
-    assert set(profiles) == {'lucia_special_recipe', 'nangong_tycoon', 'nangong_feather_sun'}
+    assert set(profiles) == {'lucia_special_recipe', 'nangong_tycoon', 'nangong_feather_sun', 'remiel_until_sea_blue'}
 
 
 def test_lucia_profile_exact_contract_text() -> None:
