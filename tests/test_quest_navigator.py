@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from knock_knock_mac.quest.errors import ReasonCode
+from knock_knock_mac.quest.focus import FocusState
 from knock_knock_mac.quest.geometry import move_progress
 from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavStatus
 from knock_knock_mac.quest.observer import QuestObservation
@@ -445,3 +446,69 @@ def test_unknown_facing_can_focus_when_game_already_shows_valid_arrows() -> None
     assert result.status is NavStatus.FOCUSED
     assert result.note == 'facing_unknown'
     assert result.pulses == 0
+
+
+def test_adjacent_hidden_marker_uses_last_inside_marker_for_focus() -> None:
+    """贴近时 marker 被玩家箭头遮住：沿用最近 inside marker 进入正常 focus 流程。"""
+    world = SimWorld(npc_x=20.0, heading=90.0, facing=90.0, marker_gaps=[(0.5, 999.0)])
+
+    def focus(frame, items, names):
+        del frame, items, names
+        return FocusState.ARROWS if world.joystick_calls >= 2 else FocusState.PLAIN
+
+    def can_click(frame, states):
+        del frame
+        return len(states) >= 2 and states[-1] is FocusState.ARROWS and states[-2] is FocusState.ARROWS
+
+    result = run_world(world, NavConfig(), replace(world.sensors(), focus=focus, can_click=can_click))
+    assert result.status is NavStatus.FOCUSED
+    assert result.pulses == 2
+    assert [row['kind'] for row in result.log] == ['focus_a', 'focus_a']
+    assert result.status is not NavStatus.LOST_TARGET
+
+
+def test_far_hidden_marker_still_waits_for_scripted_npc() -> None:
+    """远处 marker 消失仍是 scripted-NPC 等待/丢失，不当成贴近。"""
+    from knock_knock_mac.quest.minimap import Marker
+    from knock_knock_mac.quest.navigator import _Look, _Round
+
+    world = SimWorld(npc_x=80.0)
+    cfg = NavConfig(center=(100.0, 100.0))
+    nav = Navigator(world.ports(), config=cfg, sensors=world.sensors())
+    frame = world.capture()
+    obs = world.observe(frame)
+    look = _Look(frame, obs, QuestScreen.WORLD_COMPANION)
+    absent = _Round((look, look, look), (0.0, 0.0), None, False,
+                    (FocusState.PLAIN,) * 3, True, (False, None))
+    rounds = iter([
+        _Round((look, look, look), (0.0, 0.0), Marker(160.0, 100.0, 'inside'), False,
+               (FocusState.PLAIN,) * 3, True, (False, None)),
+        absent, absent, absent, absent,
+    ])
+    nav._measure_round = lambda names: next(rounds)  # type: ignore[method-assign]
+    nav._navigate_step = lambda rd: None  # type: ignore[method-assign]
+    nav._focus_step = lambda rd, names, effective_last=None: (_ for _ in ()).throw(AssertionError('focus must not run'))  # type: ignore[method-assign]
+    result = nav.navigate(profile())
+    assert result.status is NavStatus.LOST_TARGET
+    assert result.note == 'marker_absent_npc_seen'
+    assert result.signals.count(ReasonCode.WAIT_NPC_SCRIPTED) == 3
+
+
+def test_nangong_adjacent_hidden_marker_fixture_has_focus_but_no_marker() -> None:
+    """实拍 stop frame 的遮蔽 fixture：marker 不在小地图，名牌双箭头与交互按钮却在。"""
+    from pathlib import Path
+
+    import cv2
+
+    from knock_knock_mac.quest.focus import can_click_interact, label_has_arrows
+    from knock_knock_mac.quest.minimap import find_marker
+    from knock_knock_mac.trust.decisions import OcrItem
+
+    path = Path(__file__).parent / 'fixtures' / 'quest' / 'frames' / 'N16_world_adjacent_hidden_marker_masked.png'
+    frame = cv2.imread(str(path))
+    assert frame is not None
+    items = (OcrItem('南宫羽', 1069, 409),)
+    state = label_has_arrows(frame, items, ('南宫羽',))
+    assert find_marker(frame) is None
+    assert state is FocusState.ARROWS
+    assert can_click_interact(frame, (state, state))

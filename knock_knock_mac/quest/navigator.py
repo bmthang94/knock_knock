@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -257,6 +257,8 @@ class Navigator:
         self.facing_checks: list[dict[str, Any]] = []
         self._nav_marker: Marker | None = None
         self._route_count = 0
+        self._round_index = 0
+        self._last_inside_marker: tuple[Marker, float, int] | None = None
 
     def navigate(self, profile: QuestProfile) -> NavResult:
         """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
@@ -269,7 +271,11 @@ class Navigator:
         note = 'max_rounds'
         try:
             for _ in range(self.cfg.max_rounds):
+                self._round_index += 1
                 rd = self._measure_round(names)
+                if rd.marker is not None and rd.marker.kind == 'inside':
+                    marker_dist = math.hypot(rd.marker.x - self.cfg.center[0], rd.marker.y - self.cfg.center[1])
+                    self._last_inside_marker = (rd.marker, marker_dist, self._round_index)
                 states = rd.states
                 if rd.marker is not None and self._face_target(rd, rd.marker):
                     continue
@@ -290,6 +296,19 @@ class Navigator:
                         self._unstable += 1
                         continue
                     self._unstable = 0
+                    adjacent_hidden = False
+                    if rd.label_present and self._last_inside_marker is not None:
+                        last_marker, last_dist, last_round = self._last_inside_marker
+                        adjacent_hidden = (
+                            last_marker.kind == 'inside'
+                            and last_dist < self.cfg.label_zone_px * 1.5
+                            and self._round_index - last_round <= 2
+                        )
+                    if adjacent_hidden:
+                        assert self._last_inside_marker is not None
+                        focus_rd = replace(rd, marker=self._last_inside_marker[0])
+                        self._focus_step(focus_rd, names, effective_last)
+                        continue
                     npc_seen = rd.label_present or rd.offscreen[0]
                     if npc_seen:
                         self._npc_waits += 1
