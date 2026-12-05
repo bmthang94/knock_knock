@@ -174,10 +174,10 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 | 3 | [Vision primitives](./phase-03-vision-primitives.md) | Đã làm offline; đã sửa trên ảnh live 2026-12-05: OCR tách mảnh dòng lựa chọn, bố cục 2 và 3 lựa chọn, dòng ellipsis trống, chữ phồn thể, dấu mục tiêu mờ, hướng camera lật 180°, nhận HUD, nhận bảng thoát. Chưa đọc được hướng nhân vật (đầu mũi tên). |
 | 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Chạy thật qua plugin cho một tuyến (cầu cảng, Remiel): tới NPC sau 64 xung (khoảng 581 s). nav_route_dots bật 4 lần cuối; nav_camera_face và nav_blocked_memory chưa bật live; bước quay mặt trước khi tương tác (bật sẵn) chạy 1 lần, ở xung 35. |
 | 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Chạy thật cho thẻ Type B Remiel: mở Knock Knock, chọn thẻ, bấm 开始邀约同行 và 确认, qua màn đen, tiếp tục từ màn đen. Type A chưa làm. |
-| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Chạy thật cho Remiel: đủ 7 lựa chọn, tự bấm tương tác một lần, vào 自由同行, thoát đồng hành, ghi pending_verify (chưa thấy toast Trust, chưa đọc [已办]). |
+| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Chạy thật cho Remiel: đủ 7 lựa chọn, tự bấm tương tác một lần, vào 自由同行, thoát đồng hành, ghi pending_verify ([已办] đã đọc trực tiếp ở tab tin nhắn 2026-12-05; Trust chưa kiểm). |
 | 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Tiếp tục được tình cờ nhiều lần (từ màn đen, từ lựa chọn, từ bảng thoát/finalize); chưa có bài kiểm ngắt có chủ đích. |
 | 8 | [App integration](./phase-08-app-integration.md) | Chạy thật trong OD (nút Run) cho Remiel. Mỗi lần sửa mã phải khởi động lại OD (khoảng 13 lần ngày 2026-12-05). |
-| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; còn thiếu: đọc [已办], Trust, thẻ Type A và nhân vật khác. |
+| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; còn thiếu: Trust, thẻ Type A và nhân vật khác. |
 | 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
 | 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
 
@@ -195,6 +195,7 @@ Thứ tự lõi: 1 → 2 → (3 ‖ 5) → 4 (cần 3) → 6 (cần 3,4,5) → 7
 - Bảng thoát chỉ được nhận là `EXIT_PANEL` khi có bằng chứng cấu trúc (`ACCOMPANYLOG` / `代理人是否跟随`); nút `退出同行` phải nằm trong `EXIT_BUTTON_ZONE` và ổn định qua hai lần nhìn. Sau khi bấm xác nhận, panel vẫn có thể linger một thời gian ngắn; sửa `171c6ae`.
 - Remiel là NPC có kịch bản: khi người chơi tới gần, NPC đi tới chỗ mới; khoảng cách quan sát live tăng 7.6→21.7 m. Ở một số encounter, dialogue tự mở khi đủ gần.
 - Pulse labelling và outcome logging đã có trong `7a7eb1a`, `dd00bfb`.
+- Lúc ~16:45 ngày 2026-12-05, tab MESSAGE của Knock Knock OCR trực tiếp có `蕾米埃尔` / `[已办]直到海水变蓝`, `南宫羽` / `[已办]羽毛和太阳一起`, `卢西娅` / `[已办]特供食谱`. Tab CONTACTS hiện `忙碌`/`在线`; đó là hai tab khác nhau, không phải chữ `[已办]` tự đổi.
 - Type A schedule-trust và Phase 11 vẫn chưa làm.
 
 ## Extension trace

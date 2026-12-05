@@ -4,7 +4,7 @@
 
 ## Status
 
-一天内的最终结果：一张 Remiel Type B 卡已经通过 plugin 完成到 `pending_verify`；Type A、其他角色、camera-drag、blocked-memory 和 deliberate interrupt resume test 仍未验证或未启用。
+一天内的最终结果：一张 Remiel Type B 卡已经通过 plugin 完成到 `pending_verify`；约 16:45 在 Knock Knock 的 MESSAGE tab 直接 OCR 到 `[已办]直到海水变蓝`。Type A、其他角色、camera-drag、blocked-memory 和 deliberate interrupt resume test 仍未验证或未启用。
 
 ## 运行与修复时间线
 
@@ -21,11 +21,14 @@
 | `218de67b` | Navigator 64 次脉冲后到达蕾米埃尔；同时证实镜头朝向读数会约 180° 双稳态跳变。之后停在三选项 `clear_sea_choice`。 | `562991d` 稳定朝向读数，`1c4f06a` 修复 HUD layout，`cf20378` 支持三选项布局。 |
 | `9b81f33c` | 完成全部 7 个选项并进入 free_walk；退出时把 HUD 左上角小字 `退出同行` 当成面板按钮，点击 `(395,31)`。 | `307f833` 要求退出按钮在面板区域且位置稳定。 |
 | `6229bd63` | 面板按钮和确认按钮都点击正确，游戏确实退出同行；确认框消失后 Accompany Log 面板还残留一帧，被判成异常画面。 | 本次提交 `fix(knock-knock): tolerate lingering exit panel after confirm` 有界容忍该过渡画面。 |
-| `e66dcd49` | 通过 finalize 路径写入 `pending_verify`；插件警告 `trust_not_observed`。之后 Knock Knock 读到 `剩余邀约2/3`，蕾米埃尔行是 `忙碌`，本轮结果为 `no_pending_card`。 | 无需再点击；结果符合“没有待办卡”。 |
+| `e66dcd49` | 通过 finalize 路径写入 `pending_verify`；插件警告 `trust_not_observed`。之后 Knock Knock 读到 `剩余邀约2/3`，CONTACTS tab 的蕾米埃尔行是 `忙碌`，本轮结果为 `no_pending_card`。 | 无需再点击；结果符合“没有待办卡”。 |
+
+## 16:45 补充核实
+
+约 16:45 通过 MCP OCR 直接读到 Knock Knock 的 MESSAGE tab（左列表上方第二个 tab；CONTACTS 是第一个/电话图标 tab）：`蕾米埃尔` / `[已办]直到海水变蓝`，`南宫羽` / `[已办]羽毛和太阳一起`，`卢西娅` / `[已办]特供食谱`。CONTACTS tab 显示的是 `忙碌`/`在线` 状态；早前“`[已办]` 变回 `在线`”的记录是比较了两个不同 tab，属于错误结论。
 
 ## 明确未验证的事项
 
-- 插件在任务完成后**没有直接读到** Remiel 卡片的 `[已办]` 文字；只读到该行变为 `忙碌`。
 - 插件没有观察到 Trust toast，因此写入的是 `pending_verify` 而不是完全确认完成。
 - 没有专门做 resume-after-interrupt 测试；只有运行过程中偶发中断后的附带恢复。
 - `nav_camera_face` 的 camera-drag 从未在实机启用。
