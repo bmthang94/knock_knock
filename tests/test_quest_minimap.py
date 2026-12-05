@@ -231,3 +231,11 @@ def test_remiel_pier_bright_route_end_marker_beats_dim_ring() -> None:
     assert abs(marker.x - 91.5) <= 3.0
     assert abs(marker.y - 188.5) <= 3.0
     assert marker.kind == 'edge'
+
+
+def test_remiel_pier_faint_cone_does_not_flip_heading() -> None:
+    """2026-12-05 pier frame：橙褐色地面在宽黄通道里压过淡 cone；高色相cone读数约为319°。"""
+    heading = camera_heading(read_mini('remiel_pier_faint_cone_heading.png'))
+    assert heading is not None
+    # 真实朝向由画面cone方向定为约325°；允许 ±25° 覆盖扇区宽度和采样量化。
+    assert abs(angle_delta(heading, 325.0)) <= 25.0

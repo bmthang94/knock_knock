@@ -53,6 +53,10 @@ MARKER_STABLE_PX = 6.0
 MARKER_EDGE_RADIUS = 62.0
 
 _HUE_RANGE = (14, 34)
+# 扇形半透明 cone 比橙褐色地面/箭头体更偏黄。只用高色相通道做反向歧义裁决，
+# 不直接替代宽通道：旧fixture里部分cone内圈色相偏低，直接硬切会丢失真实信号。
+_CONE_HUE_RANGE = (23, 32)
+_OPPOSITE_CONE_OVERRIDE_DEG = 150.0
 _WINDOW = 117
 _HALF_WINDOW = 58
 _FIRST_RADII = (23, 28)
@@ -216,19 +220,14 @@ def _vector_mean(angles: Iterable[float]) -> float:
     return math.degrees(math.atan2(y, x)) % 360.0
 
 
-def camera_heading(img: Any, center: tuple[float, float] = CENTER) -> float | None:
-    """镜头朝向（度，0=右，逆时针）；读不到或不可信返回 None。
-
-    img 可以是整屏画面、210×255 原始裁剪或 201×201 小地图（BGR）；center 为采样圆心（201 坐标）。
-    """
-    try:
-        mini = as_minimap(img)
-    except ValueError:
-        return None
+def _yellow_score(mini: np.ndarray, hue_range: tuple[int, int]) -> np.ndarray:
     hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
     hue = hsv[:, :, 0]
-    mask = (hue >= _HUE_RANGE[0]) & (hue <= _HUE_RANGE[1])
-    score = np.where(mask, hsv[:, :, 1].astype(np.float64) * hsv[:, :, 2].astype(np.float64), 0.0)
+    mask = (hue >= hue_range[0]) & (hue <= hue_range[1])
+    return np.where(mask, hsv[:, :, 1].astype(np.float64) * hsv[:, :, 2].astype(np.float64), 0.0)
+
+
+def _heading_from_score(score: np.ndarray, center: tuple[float, float]) -> float | None:
     if not score.any():
         return None
     readings: list[float] = []
@@ -247,6 +246,26 @@ def camera_heading(img: Any, center: tuple[float, float] = CENTER) -> float | No
             if len(group) >= 3:
                 return _vector_mean(group)
     return None
+
+
+def camera_heading(img: Any, center: tuple[float, float] = CENTER) -> float | None:
+    """镜头朝向（度，0=右，逆时针）；读不到或不可信返回 None。
+
+    img 可以是整屏画面、210×255 原始裁剪或 201×201 小地图（BGR）；center 为采样圆心（201 坐标）。
+    宽黄色通道是历史读法；当它与高色相cone通道几乎反向时，宽通道通常被橙褐色地面主导，
+    此时采用高色相cone通道。除此之外不改变旧读数，避免在cone色相偏低的场景丢信号。
+    """
+    try:
+        mini = as_minimap(img)
+    except ValueError:
+        return None
+    base = _heading_from_score(_yellow_score(mini, _HUE_RANGE), center)
+    if base is None:
+        return None
+    cone = _heading_from_score(_yellow_score(mini, _CONE_HUE_RANGE), center)
+    if cone is not None and abs(angle_delta(base, cone)) >= _OPPOSITE_CONE_OVERRIDE_DEG:
+        return cone
+    return base
 
 
 def heading_median(frames: Iterable[Any], center: tuple[float, float] = CENTER) -> tuple[float, float] | None:
