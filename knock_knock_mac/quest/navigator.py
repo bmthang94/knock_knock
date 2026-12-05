@@ -254,6 +254,8 @@ class Navigator:
         self.last_target_bearing: float | None = None
         self._face_turns = 0
         self.facing_checks: list[dict[str, Any]] = []
+        self._nav_marker: Marker | None = None
+        self._route_count = 0
 
     def navigate(self, profile: QuestProfile) -> NavResult:
         """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
@@ -394,6 +396,20 @@ class Navigator:
         x2, y2 = drag_target(self.cfg.joy_center, phi, radius)
         if self.elapsed + self.cfg.pulse_move + hold + self.cfg.settle > self.cfg.max_seconds:
             raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
+        marker = self._nav_marker
+        self.ports.input_context.clear()
+        self.ports.input_context.update({
+            'nav_kind': kind,
+            'alpha': alpha,
+            'heading_deg': h,
+            'bearing_deg': b,
+            'phi_deg': phi,
+            'source': source,
+            'marker_x': marker.x if marker is not None else None,
+            'marker_y': marker.y if marker is not None else None,
+            'marker_kind': marker.kind if marker is not None else None,
+            'route_dots': self._route_count,
+        })
         if not self.ports.joystick(x2, y2, self.cfg.pulse_move, hold):
             raise _Stop(NavStatus.INPUT_FAILED, kind)
         self.facing_world = expected_theta(h, phi)
@@ -477,6 +493,9 @@ class Navigator:
         else:
             marker = None
         last = looks[-1]
+        route_dots = tuple(self.sensors.route(last.frame)) if self.cfg.use_route_dots else ()
+        self._nav_marker = marker
+        self._route_count = len(route_dots)
         return _Round(
             looks=tuple(looks),
             h_fan=h_fan,
@@ -485,7 +504,7 @@ class Navigator:
             states=tuple(states),
             label_present=states[-1] is not FocusState.ABSENT,
             offscreen=self.sensors.offscreen(last.frame, last.obs.items),
-            route_dots=tuple(self.sensors.route(last.frame)) if self.cfg.use_route_dots else (),
+            route_dots=route_dots,
             elevation=self.sensors.elevation(last.frame) if self.cfg.use_route_dots else MarkerElevation.UNKNOWN,
         )
 

@@ -520,7 +520,13 @@ class QuestRunLog:
                 return False
             if not self._flush_pending('next_input'):
                 return False
-            intent_id = self._write_input('joystick', None, None, params=[x2, y2, move_time, hold_time])
+            nav_meta = dict(ports.input_context)
+            ports.input_context.clear()
+            intent_id = self._write_input(
+                'joystick', None, None,
+                params=[x2, y2, move_time, hold_time],
+                extra=nav_meta,
+            )
             if intent_id is None:
                 return False
             ok = bool(inner_joystick(x2, y2, move_time, hold_time))
@@ -548,6 +554,7 @@ class QuestRunLog:
             sleep=ports.sleep,
             is_stopped=ports.is_stopped,
             now=ports.now,
+            input_context=ports.input_context,
         )
 
     def _flush_pending(self, ack: str) -> bool:
@@ -574,6 +581,7 @@ class QuestRunLog:
         x: int | None,
         y: int | None,
         params: list[float] | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> int | None:
         """ghi-trước 一条 intent；失败落锁返回 None（调用方绝不许发输入）。"""
         self._intent_seq += 1
@@ -587,6 +595,8 @@ class QuestRunLog:
         if input_kind == 'joystick':
             fields['intent_kind'] = IntentKind.PULSE.value
             fields['params'] = list(params or [])
+            if extra:
+                fields.update(extra)
         else:
             obs = self._observation()
             screen: QuestScreen | None = None

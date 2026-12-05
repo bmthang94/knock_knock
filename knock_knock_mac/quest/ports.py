@@ -1,7 +1,7 @@
 """同伴任务外部能力端口：缺省 None 表示能力不存在，调用方必须失败关闭。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 
@@ -17,3 +17,5 @@ class QuestPorts:
     sleep: Callable[[float], None] | None = None
     is_stopped: Callable[[], bool] | None = None
     now: Callable[[], float] | None = None
+    # Navigator 在下一次输入前写入的轻量上下文；包装层共享同一 dict，不扩展端口调用签名。
+    input_context: dict[str, Any] = field(default_factory=dict)

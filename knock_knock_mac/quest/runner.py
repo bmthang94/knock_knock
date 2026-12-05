@@ -214,6 +214,7 @@ class QuestRunner:
             sleep=self._sleep,
             is_stopped=ports.is_stopped,
             now=ports.now,
+            input_context=ports.input_context,
         )
 
     # ---------------------------------------------------------------- 基础
