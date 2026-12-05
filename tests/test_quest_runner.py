@@ -833,3 +833,37 @@ def test_exit_button_stuck_in_hud_area_is_never_clicked(tmp_path: Path) -> None:
     code, _trust = runner._exit_sequence(LUCIA, QuestScreen.EXIT_PANEL, False)
     assert code is ReasonCode.UNEXPECTED_SCREEN
     assert game.clicks == []
+
+
+def _lingering_exit_game(*, panel_seconds: float | None) -> ScriptedGame:
+    """确认后先短暂回到面板，再 loading；panel_seconds=None 表示面板永不消失。"""
+    scenes = {}
+    scenes.update(lucia_exit_scenes())
+    scenes['free_world'] = (frame('L11_world_free_companion.png'), ocr('lucia/dlg23.json'))
+    scenes['lingering_panel'] = scenes['exit_panel']
+    game = ScriptedGame(scenes, 'free_world')
+    game.add_transition('free_world', rect_around(362, 71, 40), 'exit_panel')
+    game.add_transition('exit_panel', rect_around(982, 730, 40), 'exit_confirm')
+    game.add_transition('exit_confirm', rect_around(1149, 648, 40), 'lingering_panel')
+    if panel_seconds is not None:
+        game.add_timed('lingering_panel', panel_seconds, 'exit_loading')
+    game.add_timed('exit_loading', 2.0, 'after_world')
+    return game
+
+
+def test_lingering_exit_panel_after_confirm_is_tolerated(tmp_path: Path) -> None:
+    """确认框消失后面板还停留两帧：作为过渡容忍，最终成功且退出段仍是三下点击。"""
+    game = _lingering_exit_game(panel_seconds=1.4)
+    runner = QuestRunner(game.ports(), PROFILES, make_store(tmp_path), run_id='r', navigate=fake_navigate())
+    code, _trust = runner._exit_sequence(LUCIA, QuestScreen.WORLD_FREE, False)
+    assert code is None
+    assert game.clicks == [(362, 71), (982, 730), (1149, 648)]
+
+
+def test_lingering_exit_panel_forever_is_bounded_without_extra_click(tmp_path: Path) -> None:
+    """面板永远残留：有界停止；确认/取消绝不重点。"""
+    game = _lingering_exit_game(panel_seconds=None)
+    runner = QuestRunner(game.ports(), PROFILES, make_store(tmp_path), run_id='r', navigate=fake_navigate())
+    code, _trust = runner._exit_sequence(LUCIA, QuestScreen.WORLD_FREE, False)
+    assert code is ReasonCode.UNEXPECTED_SCREEN
+    assert game.clicks == [(362, 71), (982, 730), (1149, 648)]

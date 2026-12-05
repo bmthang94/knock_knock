@@ -44,6 +44,8 @@ EXIT_HUD_XY: tuple[int, int] = (362, 71)
 EXIT_TARGET_STABLE_PX = 6.0
 EXIT_ACK_READS = 6
 EXIT_ACK_INTERVAL_S = 0.5
+# 确认框消失后，Accompany Log 面板可能还短暂留在屏幕上；只容忍这个已知过渡画面。
+EXIT_PANEL_LINGER_READS = EXIT_ACK_READS * 2
 
 
 class QuestState(str, Enum):
@@ -598,6 +600,7 @@ class QuestRunner:
             return ReasonCode.UNACKNOWLEDGED_CLICK, trust
         start = self._now()
         stable = 0
+        lingering_panel = 0
         while True:
             if self._stopped():
                 return ReasonCode.USER_STOP, trust
@@ -610,6 +613,9 @@ class QuestRunner:
                 stable += 1
                 if stable >= 2:
                     return None, trust
+            elif gone.screen is QuestScreen.EXIT_PANEL and lingering_panel < EXIT_PANEL_LINGER_READS:
+                lingering_panel += 1
+                stable = 0
             elif gone.screen in (QuestScreen.WORLD_FREE, QuestScreen.WORLD_COMPANION):
                 stable = 0
             else:
