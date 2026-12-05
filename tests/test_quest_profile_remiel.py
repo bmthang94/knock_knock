@@ -1,13 +1,17 @@
 """蕾米埃尔「直到海水变蓝」档案的离线合同测试。"""
 from __future__ import annotations
 
+from pathlib import Path
+
+import cv2
 import pytest
 
 from knock_knock_mac.quest.dialogue import DialogueProgress, QuestAction, decide_dialogue
 from knock_knock_mac.quest.invite import ConfirmAction, ContactRow, RowState, decide_confirm, intertitle_matches, match_profile, tracker_owner
-from knock_knock_mac.quest.observer import QuestObservation
+from knock_knock_mac.quest.observer import QuestObservation, build_observation
 from knock_knock_mac.quest.profile_loader import load_bundled_profiles
 from knock_knock_mac.quest.runner import decide_exit_confirm
+from knock_knock_mac.quest.screens import QuestScreen, choice_options, classify
 from knock_knock_mac.trust.decisions import OcrItem
 
 PROFILES = load_bundled_profiles()
@@ -83,3 +87,65 @@ def test_arrival_intertitle_matches_only_remiel_text() -> None:
     assert intertitle_matches(observation, REMIEL) is True
     wrong = QuestObservation((item('和南宫羽在绮梦度假村见面了', 950, 520),), (), (957, 594), None, None, False)
     assert intertitle_matches(wrong, REMIEL) is False
+
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'quest'
+
+
+def remiel_choice_frame_observation(entries: list[tuple[str, int, int]]) -> QuestObservation:
+    frame = cv2.imread(str(FIXTURES / 'frames/R01_choice_remiel_first_masked.png'))
+    return build_observation(frame, {'ocr_texts': [
+        {'text': text, 'x': x, 'y': y} for text, x, y in entries
+    ]})
+
+
+def assert_first_choice_decision(observation: QuestObservation) -> None:
+    assert observation.option_icon_rows == (564, 662)
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    assert [option.text for option in choice_options(observation)] == [
+        '啊?我明明特意提前赶到的',
+        '抱歉，可能时间显示有问题',
+    ]
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == '啊?我明明特意提前赶到的'
+    assert decision.step_id == 'opening_early_choice'
+
+
+def test_live_first_choice_frame_split_ocr_fragments_are_merged() -> None:
+    observation = remiel_choice_frame_observation([
+        ('跳过', 1737, 74),
+        ('啊?', 1456, 561),
+        ('我明明特意提前赶到的', 1600, 562),
+        ('抱歉，', 1461, 660),
+        ('可能时间显示有问题', 1619, 660),
+        ('蕾米埃尔', 959, 748),
+        ('竟然把同伴晾在港口吹海风，不合格！', 952, 888),
+    ])
+    assert_first_choice_decision(observation)
+
+
+def test_live_first_choice_frame_unsplit_ocr_is_accepted() -> None:
+    observation = remiel_choice_frame_observation([
+        ('跳过', 1737, 74),
+        ('啊?我明明特意提前赶到的', 1570, 562),
+        ('抱歉，可能时间显示有问题…', 1570, 662),
+        ('蕾米埃尔', 959, 748),
+        ('竟然把同伴晾在港口吹海风，不合格！', 952, 888),
+    ])
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.step_id == 'opening_early_choice'
+
+
+def test_live_first_choice_frame_unknown_merged_options_still_stop() -> None:
+    observation = remiel_choice_frame_observation([
+        ('未知甲', 1456, 561),
+        ('未知乙', 1600, 562),
+        ('无关甲', 1461, 660),
+        ('无关乙', 1619, 660),
+    ])
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.STOP

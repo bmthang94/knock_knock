@@ -48,11 +48,24 @@ def _row_band(y: int) -> bool:
     return abs(y - 555) <= 25 or abs(y - 650) <= 25
 
 
+def _merge_row_fragments(items: tuple[OcrItem, ...]) -> tuple[OcrItem, ...]:
+    """合并同一选项行内被 OCR 横向拆开的相邻文字；顺序按 x 坐标，绝不跨行合并。"""
+    if len(items) <= 1:
+        return items
+    ordered = sorted(items, key=lambda item: (item.x, item.y))
+    text = ''.join(item.text for item in ordered)
+    weights = [max(len(item.text), 1) for item in ordered]
+    x = round(sum(item.x * weight for item, weight in zip(ordered, weights)) / sum(weights))
+    y = round(sum(item.y for item in ordered) / len(ordered))
+    return (OcrItem(text=text, x=x, y=y),)
+
+
 def _options_on_row(items: tuple[OcrItem, ...], row_y: int) -> tuple[OcrItem, ...]:
-    return tuple(
+    row_items = tuple(
         item for item in items
         if 1420 <= item.x <= 1840 and abs(item.y - row_y) <= 21
     )
+    return _merge_row_fragments(row_items)
 
 
 def choice_rows_valid(observation: QuestObservation) -> bool:
