@@ -60,20 +60,40 @@ def _merge_row_fragments(items: tuple[OcrItem, ...]) -> tuple[OcrItem, ...]:
     return (OcrItem(text=text, x=x, y=y),)
 
 
-def _options_on_row(items: tuple[OcrItem, ...], row_y: int) -> tuple[OcrItem, ...]:
-    row_items = tuple(
+def _raw_options_on_row(items: tuple[OcrItem, ...], row_y: int) -> tuple[OcrItem, ...]:
+    return tuple(
         item for item in items
-        if 1420 <= item.x <= 1840 and abs(item.y - row_y) <= 21
+        if 1420 <= item.x <= 1840 and abs(item.y - row_y) <= 21 and normalize(item.text)
     )
-    return _merge_row_fragments(row_items)
+
+
+def _row_area_has_text(items: tuple[OcrItem, ...], row_y: int) -> bool:
+    """选项按钮附近是否还有任何非空 OCR；用于判断空行是真的不可读，还是有文字漏检。"""
+    return any(
+        1380 <= item.x <= 1900 and abs(item.y - row_y) <= 25 and normalize(item.text)
+        for item in items
+    )
+
+
+def _options_on_row(items: tuple[OcrItem, ...], row_y: int) -> tuple[OcrItem, ...]:
+    return _merge_row_fragments(_raw_options_on_row(items, row_y))
 
 
 def choice_rows_valid(observation: QuestObservation) -> bool:
-    """每一行模板都必须落在规定行高，并且恰好对应一条选项 OCR。"""
+    """每一行模板都必须落在规定行高；最多允许一行完全不可读，且必须至少一行可读。"""
     rows = tuple(row for row in observation.option_icon_rows if _row_band(row))
     if not rows or len(rows) != len(observation.option_icon_rows):
         return False
-    return all(len(_options_on_row(observation.items, row)) == 1 for row in rows)
+    readable = 0
+    unreadable = 0
+    for row in rows:
+        if len(_options_on_row(observation.items, row)) == 1:
+            readable += 1
+        elif not _row_area_has_text(observation.items, row):
+            unreadable += 1
+        else:
+            return False
+    return readable >= 1 and unreadable <= 1
 
 
 def choice_options(observation: QuestObservation) -> tuple[OcrItem, ...]:

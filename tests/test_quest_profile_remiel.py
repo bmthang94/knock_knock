@@ -196,3 +196,117 @@ def test_post_option_npc_line_is_dialogue_and_advance_is_allowed() -> None:
     decision = decide_dialogue(REMIEL, observation, DialogueProgress())
     assert decision.action is QuestAction.ADVANCE
     assert deny_click(observation, ClickExpectation(QuestScreen.DIALOGUE, None, ())) is None
+
+
+def win_choice_frame_observation(entries: list[tuple[str, int, int]]) -> QuestObservation:
+    frame = cv2.imread(str(FIXTURES / 'frames/R02_choice_remiel_win_masked.png'))
+    return build_observation(frame, {'ocr_texts': [
+        {'text': text, 'x': x, 'y': y} for text, x, y in entries
+    ]})
+
+
+def assert_win_choice_decision(observation: QuestObservation, expected_text: str) -> None:
+    assert observation.option_icon_rows == (564, 662)
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == expected_text
+    assert decision.step_id == 'opening_win_choice'
+    assert deny_click(observation, ClickExpectation(QuestScreen.CHOICE, decision.text, ())) is None
+
+
+def test_live_win_choice_empty_ellipsis_row_traditional_ocr() -> None:
+    observation = win_choice_frame_observation([
+        ('炸弹可乐', 953, 93), ('跳过', 1737, 75),
+        ('你贏了', 1467, 661),
+        ('蕾米埃尔', 958, 747), ('没有薯条我还可以吃鱼呀～', 961, 889), ('》>', 1542, 976),
+    ])
+    assert [option.text for option in choice_options(observation)] == ['你贏了']
+    assert_win_choice_decision(observation, '你贏了')
+
+
+def test_live_win_choice_empty_ellipsis_row_simplified_log_ocr_with_junk() -> None:
+    observation = win_choice_frame_observation([
+        ('炸弹可乐', 953, 93), ('跳过', 1737, 75), ('āāā苑', 900, 450), ('āāāā', 1200, 500),
+        ('你赢了', 1467, 661),
+        ('蕾米埃尔', 958, 747), ('没有薯条我还可以吃鱼呀~', 961, 889), ('》>', 1542, 976),
+    ])
+    assert_win_choice_decision(observation, '你赢了')
+
+
+def manual_choice_observation(entries: list[tuple[str, int, int]], rows: tuple[int, ...] = (564, 662)) -> QuestObservation:
+    return QuestObservation(tuple(item(text, x, y) for text, x, y in entries), rows, None, None, None, False)
+
+
+def test_two_empty_icon_rows_are_not_choice() -> None:
+    observation = manual_choice_observation([], (564, 662))
+    assert classify(observation)[0] is not QuestScreen.CHOICE
+
+
+def test_single_unpreferred_readable_option_with_empty_row_stops() -> None:
+    observation = manual_choice_observation([
+        ('别的选项', 1500, 662),
+    ])
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.STOP
+
+
+REMAINING_ANSWERS = (
+    '因为怕水',
+    '抱歉，我不该带你来的',
+    '你真的很喜欢大海呢',
+    '澄澈大海',
+)
+
+
+@pytest.mark.parametrize('answer', REMAINING_ANSWERS)
+@pytest.mark.parametrize('variant_suffix', ('?', '？', '…'))
+def test_remaining_answer_trailing_punctuation_variant_is_accepted(answer: str, variant_suffix: str) -> None:
+    observation = manual_choice_observation([(answer + variant_suffix, 1500, 662)])
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == answer + variant_suffix
+
+
+@pytest.mark.parametrize('answer', REMAINING_ANSWERS)
+def test_remaining_answer_split_fragments_are_merged(answer: str) -> None:
+    cut = max(1, len(answer) // 2)
+    observation = manual_choice_observation([
+        (answer[:cut], 1465, 661),
+        (answer[cut:], 1600, 662),
+    ])
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == answer
+
+
+@pytest.mark.parametrize('answer', REMAINING_ANSWERS)
+def test_remaining_answer_with_other_empty_row_is_accepted(answer: str) -> None:
+    observation = manual_choice_observation([(answer, 1500, 662)], (564, 662))
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == answer
+
+
+@pytest.mark.parametrize('answer', REMAINING_ANSWERS)
+def test_remaining_answer_with_other_long_truncated_row_is_accepted(answer: str) -> None:
+    observation = manual_choice_observation([
+        ('另一个完全无关而且很长的选项文字…', 1580, 564),
+        (answer, 1500, 662),
+    ])
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == answer
+
+
+def test_valid_choice_without_any_preferred_answer_stops() -> None:
+    observation = manual_choice_observation([
+        ('无关选项甲', 1500, 564),
+        ('无关选项乙', 1500, 662),
+    ])
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.STOP
