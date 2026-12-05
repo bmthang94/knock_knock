@@ -21,7 +21,9 @@
     "和蕾米埃尔在『厄匹斯港』见面",
     "和蕾米埃尔在『厄匹斯港」见面"
   ],
-  "arrival_intertitles": [],
+  "arrival_intertitles": [
+    "和蕾米埃尔在厄匹斯港见面了"
+  ],
   "steps": [
     {
       "step_id": "opening_early_choice",
@@ -139,5 +141,5 @@
   "exit_confirm_patterns": [
     "是否结束与<name>的同行邀约？"
   ],
-  "notes": "Type B 同行卡（开始邀约同行）。答案来自 2026-12-04 的手动 MCP 流程，只有文字，没有 OCR fixture 或遮罩图像；NPC 提示行没有记录，所以 prompt_anchors 临时等于对应答案文本，只靠答案文本匹配。信赖 toast 未观察到。"
+  "notes": "Type B 同行卡（开始邀约同行）。答案来自 2026-12-04 的手动 MCP 流程，只有文字，没有 OCR fixture 或遮罩图像；NPC 提示行没有记录，所以 prompt_anchors 临时等于对应答案文本，只靠答案文本匹配。到达旁白来自 2026-12-05 插件实拍运行，确认邀约后的黑底旁白，经继续箭头点击。信赖 toast 未观察到。"
 }

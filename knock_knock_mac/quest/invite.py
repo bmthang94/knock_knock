@@ -661,7 +661,7 @@ class _Session:
                 plain += 1
                 if plain > PRE_LOAD_READS:
                     return ReasonCode.COMPANION_UNKNOWN
-            elif screen in (QuestScreen.INVITE_CONFIRM, QuestScreen.CONTACT_LIST, QuestScreen.CARD, QuestScreen.UNKNOWN) and not progressed:
+            elif screen in (QuestScreen.INVITE_CONFIRM, QuestScreen.CONTACT_LIST, QuestScreen.CARD, QuestScreen.WORLD_PLAIN, QuestScreen.UNKNOWN) and not progressed:
                 pre += 1
                 if pre > PRE_LOAD_READS:
                     return ReasonCode.UNACKNOWLEDGED_CLICK if screen is QuestScreen.INVITE_CONFIRM else ReasonCode.UNEXPECTED_SCREEN

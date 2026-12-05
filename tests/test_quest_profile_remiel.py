@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from knock_knock_mac.quest.dialogue import DialogueProgress, QuestAction, decide_dialogue
-from knock_knock_mac.quest.invite import ConfirmAction, ContactRow, RowState, decide_confirm, match_profile, tracker_owner
+from knock_knock_mac.quest.invite import ConfirmAction, ContactRow, RowState, decide_confirm, intertitle_matches, match_profile, tracker_owner
 from knock_knock_mac.quest.observer import QuestObservation
 from knock_knock_mac.quest.profile_loader import load_bundled_profiles
 from knock_knock_mac.quest.runner import decide_exit_confirm
@@ -76,3 +76,10 @@ def test_tracker_owner_matches_erpsih_port_anchor() -> None:
     owner, reason = tracker_owner(observation, list(PROFILES.values()))
     assert owner is REMIEL
     assert reason is None
+
+
+def test_arrival_intertitle_matches_only_remiel_text() -> None:
+    observation = QuestObservation((item('和蕾米埃尔在厄匹斯港见面了', 950, 520),), (), (957, 594), None, None, False)
+    assert intertitle_matches(observation, REMIEL) is True
+    wrong = QuestObservation((item('和南宫羽在绮梦度假村见面了', 950, 520),), (), (957, 594), None, None, False)
+    assert intertitle_matches(wrong, REMIEL) is False

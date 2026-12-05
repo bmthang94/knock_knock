@@ -1013,3 +1013,60 @@ def test_scan_warnings_include_list_truncated_for_bottom_row(tmp_path: Path) -> 
     scan = scan_contacts(rows, PROFILES.values(), store)
     assert scan.truncated is True
     assert ReasonCode.LIST_TRUNCATED in scan.warnings
+
+
+# ---------------------------------------------------------------- 邀约确认后的过渡帧
+
+
+REMIEL = PROFILES['remiel_until_sea_blue']
+
+
+def blank_transition_ocr() -> dict:
+    """确认后短暂的 UID/0 过渡帧。origin: text-only, live 2026-12-05 OCR。"""
+    return {'ocr_texts': [
+        {'text': '0', 'x': 100, 'y': 100},
+        {'text': 'UID:1301249270', 'x': 1500, 'y': 1030},
+    ]}
+
+
+def remiel_arrival_ocr() -> dict:
+    data = copy.deepcopy(ocr('lucia/world_arrival.json'))
+    for entry in data['ocr_texts']:
+        if '见面了' in entry['text']:
+            entry['text'] = '和蕾米埃尔在厄匹斯港见面了'
+    return data
+
+
+def remiel_tracker_ocr() -> dict:
+    data = copy.deepcopy(ocr('lucia/trans01.json'))
+    for entry in data['ocr_texts']:
+        if '和卢西娅在' in entry['text']:
+            entry['text'] = '和蕾米埃尔在『厄匹斯港』见面'
+    return data
+
+
+def remiel_transition_scenes() -> dict[str, tuple[Any, dict]]:
+    return {
+        'blank': (frame('L01_world_normal_before_open.png'), blank_transition_ocr()),
+        'loading': (frame('N14_loading_after_exit_confirm.png'), ocr('nangong/exit_final.json')),
+        'intertitle': (frame('L04_intertitle_arrival.png'), remiel_arrival_ocr()),
+        'world_remiel': (frame('L05_world_hud_accompany_label_arrows.png'), remiel_tracker_ocr()),
+    }
+
+
+def test_await_world_tolerates_blank_transition_before_loading(tmp_path: Path) -> None:
+    game = ScriptedGame(remiel_transition_scenes(), 'blank')
+    game.add_timed('blank', 0.5, 'loading')
+    game.add_timed('loading', 0.5, 'intertitle')
+    game.add_transition('intertitle', rect_around(957, 594, 40), 'world_remiel')
+    session = invite_module._Session(game.ports(), PROFILES, make_store(tmp_path), None)
+    assert session.await_world(REMIEL) is None
+    assert [label for label, _, _ in session.clicks] == ['intertitle_continue']
+
+
+def test_await_world_blank_without_progress_is_bounded_unexpected(tmp_path: Path) -> None:
+    game = ScriptedGame(remiel_transition_scenes(), 'blank')
+    session = invite_module._Session(game.ports(), PROFILES, make_store(tmp_path), None)
+    assert session.await_world(REMIEL) is ReasonCode.UNEXPECTED_SCREEN
+    assert session.clicks == []
+    assert game.elapsed >= invite_module.PRE_LOAD_READS
