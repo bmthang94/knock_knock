@@ -169,15 +169,15 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Baseline and evidence](./phase-01-baseline-and-evidence.md) | Implemented offline (live-unverified) |
-| 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Implemented offline (live-unverified) |
-| 3 | [Vision primitives](./phase-03-vision-primitives.md) | Implemented offline (live-unverified) |
-| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
-| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
-| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
-| 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | tiếp tục được tình cờ nhiều lần (resume từ màn đen, từ lựa chọn, từ bảng thoát/finalize); chưa có bài kiểm ngắt có chủ đích |
-| 8 | [App integration](./phase-08-app-integration.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
-| 9 | [Live verification](./phase-09-live-verification.md) | một thẻ Type B xong qua plugin; Type A và nhân vật khác chưa |
+| 1 | [Baseline and evidence](./phase-01-baseline-and-evidence.md) | Đã làm offline; chưa kiểm live. Còn thiếu ảnh hộp mời Nangong Yu và ảnh toast Lucia. Ảnh đã che từ lần chạy live 2026-12-05 (Remiel) nằm trong tests/fixtures/quest. |
+| 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Đã làm offline. Hồ sơ Remiel (remiel_until_sea_blue) đã chạy thật qua plugin 2026-12-05; neo hội thoại của Remiel tạm bằng chữ đáp án (chưa có lời NPC thật). Hồ sơ Nangong Yu và Lucia chưa chạy thật qua plugin. |
+| 3 | [Vision primitives](./phase-03-vision-primitives.md) | Đã làm offline; đã sửa trên ảnh live 2026-12-05: OCR tách mảnh dòng lựa chọn, bố cục 2 và 3 lựa chọn, dòng ellipsis trống, chữ phồn thể, dấu mục tiêu mờ, hướng camera lật 180°, nhận HUD, nhận bảng thoát. Chưa đọc được hướng nhân vật (đầu mũi tên). |
+| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Chạy thật qua plugin cho một tuyến (cầu cảng, Remiel): tới NPC sau 64 xung (khoảng 581 s). nav_route_dots bật 4 lần cuối; nav_camera_face và nav_blocked_memory chưa bật live; bước quay mặt trước khi tương tác (bật sẵn) chạy 1 lần, ở xung 35. |
+| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Chạy thật cho thẻ Type B Remiel: mở Knock Knock, chọn thẻ, bấm 开始邀约同行 và 确认, qua màn đen, tiếp tục từ màn đen. Type A chưa làm. |
+| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Chạy thật cho Remiel: đủ 7 lựa chọn, tự bấm tương tác một lần, vào 自由同行, thoát đồng hành, ghi pending_verify (chưa thấy toast Trust, chưa đọc [已办]). |
+| 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Tiếp tục được tình cờ nhiều lần (từ màn đen, từ lựa chọn, từ bảng thoát/finalize); chưa có bài kiểm ngắt có chủ đích. |
+| 8 | [App integration](./phase-08-app-integration.md) | Chạy thật trong OD (nút Run) cho Remiel. Mỗi lần sửa mã phải khởi động lại OD (khoảng 13 lần ngày 2026-12-05). |
+| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; còn thiếu: đọc [已办], Trust, thẻ Type A và nhân vật khác. |
 | 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
 | 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
 
@@ -190,7 +190,7 @@ Thứ tự lõi: 1 → 2 → (3 ‖ 5) → 4 (cần 3) → 6 (cần 3,4,5) → 7
 ## Bằng chứng live 2026-12-05
 
 - Minimap là north-up. Camera heading đọc từ cone vàng bị hai trạng thái lệch khoảng 180° trên nền nâu/vàng; sửa bằng kênh strict-hue trong `562991d`. Với xung có di chuyển, heading thật dùng để đối chiếu là `wrap360(theta_deg - phi_deg)`.
-- `find_marker` từng chọn một vòng mờ làm mồi nhử; sửa `00a7bb1`. HUD layout từng ra UNKNOWN do chữ biển hiệu/mảng nâu trong minimap; sửa qua các commit thời `38a2cb7`, `00a7bb1` và `1c4f06a`.
+- `find_marker` từng chọn một vòng mờ làm mồi nhử; sửa `00a7bb1`. Chữ biển hiệu cầu cảng từng bị tính là dialogue trong HUD; sửa `38a2cb7`. HUD layout từng ra UNKNOWN do chữ biển hiệu/mảng nâu trong minimap; sửa `00a7bb1` và `1c4f06a`.
 - Hàng đáp án live có cả bố cục hai và ba hàng (`y≈466/564/662`), OCR tách mảnh trong từng hàng, có hàng không đọc được `…`, và có biến thể chữ phồn thể.
 - Bảng thoát chỉ được nhận là `EXIT_PANEL` khi có bằng chứng cấu trúc (`ACCOMPANYLOG` / `代理人是否跟随`); nút `退出同行` phải nằm trong `EXIT_BUTTON_ZONE` và ổn định qua hai lần nhìn. Sau khi bấm xác nhận, panel vẫn có thể linger một thời gian ngắn; sửa `171c6ae`.
 - Remiel là NPC có kịch bản: khi người chơi tới gần, NPC đi tới chỗ mới; khoảng cách quan sát live tăng 7.6→21.7 m. Ở một số encounter, dialogue tự mở khi đủ gần.
