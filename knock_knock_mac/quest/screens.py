@@ -155,16 +155,14 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
     valid_choice = has_choice_rows and choice_rows_valid(observation)
     intertitle = (
         observation.continue_arrow is not None
+        and not observation.hud_accompany
         and any(_is_intertitle_text(item) for item in items)
         and not any(_is_bottom_dialogue_text(item) for item in items)
     )
     bottom_dialogue_text = any(_is_bottom_dialogue_text(item) for item in items)
     if observation.hud_accompany:
-        # 世界 HUD 仍可见时，底部单个 OCR 噪声（按钮符号/景物误字）不能当对话文本。
-        bottom_dialogue_text = any(
-            _is_bottom_dialogue_text(item) and len(normalize(item.text)) >= 2
-            for item in items
-        )
+        # 世界 HUD 仍可见时，底部文字只能是景物/标牌 OCR；对话和幕间都在 HUD 消失后判定。
+        bottom_dialogue_text = False
     arrow_only_dialogue = (
         observation.continue_arrow is not None
         and observation.continue_arrow[0] >= 1450

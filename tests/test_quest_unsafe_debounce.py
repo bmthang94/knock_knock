@@ -87,3 +87,37 @@ def test_strong_dialogue_signal_stops_immediately_without_debounce() -> None:
     assert result.status is NavStatus.UNSAFE_SCREEN
     assert result.note == QuestScreen.DIALOGUE.value
     assert screenshots['n'] == 1
+
+
+def pier_world_observation(entries: list[tuple[str, int, int]]) -> QuestObservation:
+    path = Path(__file__).parent / 'fixtures' / 'quest' / 'frames' / 'R03_world_pier_signage_masked.png'
+    frame = cv2.imread(str(path))
+    assert frame is not None
+    return build_observation(frame, {'ocr_texts': [
+        {'text': text, 'x': x, 'y': y} for text, x, y in entries
+    ]})
+
+
+PIER_BASE_OCR = [
+    ('NEW!', 106, 38), ('NE', 144, 91), ('邀约同行', 292, 78), ('ACCOMPANY', 296, 111),
+    ('和蕾米埃尔在『厄匹斯港』见面', 266, 187), ('小心鸟粪', 797, 347),
+    ('GLOUDSAIL', 900, 500), ('FT-30', 1100, 500), ('桶之贤者', 645, 554),
+    ('举报港区违规行为', 1309, 807), ('包括邦市！', 1360, 792), ('人人有赏', 1299, 844),
+]
+
+
+def test_pier_signage_accompany_world_is_not_dialogue_or_intertitle() -> None:
+    obs = pier_world_observation(PIER_BASE_OCR)
+    assert obs.hud_accompany is True
+    assert obs.continue_arrow is not None
+    assert classify(obs)[0] is QuestScreen.WORLD_COMPANION
+
+
+def test_pier_signage_garbled_variants_remain_world_companion() -> None:
+    variants = [
+        [('小心鸟菜' if t == '小心鸟粪' else t, x, y) for t, x, y in PIER_BASE_OCR],
+        [('GLCUDSAI' if t == 'GLOUDSAIL' else 'GUTH' if t == 'FT-30' else t, x, y) for t, x, y in PIER_BASE_OCR],
+        [(t, x, y) for t, x, y in PIER_BASE_OCR if t not in {'GLOUDSAIL', 'FT-30', '小心鸟粪'}],
+    ]
+    for entries in variants:
+        assert classify(pier_world_observation(entries))[0] is QuestScreen.WORLD_COMPANION
