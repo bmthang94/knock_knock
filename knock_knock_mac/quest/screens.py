@@ -44,8 +44,18 @@ def _joined(items: tuple[OcrItem, ...]) -> str:
     return ''.join(normalize(item.text) for item in items)
 
 
+_ROW_CENTERS = (466, 555, 650)
+
+
+def _row_index(y: int) -> int | None:
+    for index, center in enumerate(_ROW_CENTERS):
+        if abs(y - center) <= 25:
+            return index
+    return None
+
+
 def _row_band(y: int) -> bool:
-    return abs(y - 555) <= 25 or abs(y - 650) <= 25
+    return _row_index(y) is not None
 
 
 def _merge_row_fragments(items: tuple[OcrItem, ...]) -> tuple[OcrItem, ...]:
@@ -63,7 +73,7 @@ def _merge_row_fragments(items: tuple[OcrItem, ...]) -> tuple[OcrItem, ...]:
 def _raw_options_on_row(items: tuple[OcrItem, ...], row_y: int) -> tuple[OcrItem, ...]:
     return tuple(
         item for item in items
-        if 1420 <= item.x <= 1840 and abs(item.y - row_y) <= 21 and normalize(item.text)
+        if 1420 <= item.x <= 1840 and abs(item.y - row_y) <= 23 and normalize(item.text)
     )
 
 
@@ -83,6 +93,17 @@ def choice_rows_valid(observation: QuestObservation) -> bool:
     """每一行模板都必须落在规定行高；最多允许一行完全不可读，且必须至少一行可读。"""
     rows = tuple(row for row in observation.option_icon_rows if _row_band(row))
     if not rows or len(rows) != len(observation.option_icon_rows):
+        return False
+    indices = tuple(_row_index(row) for row in sorted(rows))
+    if len(set(indices)) != len(indices):
+        return False
+    # 三行布局是 466/564/662 自上而下连续排列；不允许只有顶部孤立行，
+    # 也不允许上+中却缺底部的错位结构。单行 555/650 保留旧的宽容行为。
+    if indices[0] == 0 and len(indices) == 1:
+        return False
+    if any(right - left != 1 for left, right in zip(indices, indices[1:])):
+        return False
+    if len(indices) > 1 and indices[-1] != len(_ROW_CENTERS) - 1:
         return False
     readable = 0
     unreadable = 0

@@ -310,3 +310,69 @@ def test_valid_choice_without_any_preferred_answer_stops() -> None:
     assert classify(observation)[0] is QuestScreen.CHOICE
     decision = decide_dialogue(REMIEL, observation, DialogueProgress())
     assert decision.action is QuestAction.STOP
+
+
+def three_choice_frame_observation(entries: list[tuple[str, int, int]]) -> QuestObservation:
+    frame = cv2.imread(str(FIXTURES / 'frames/R06_choice_remiel_three_options_masked.png'))
+    return build_observation(frame, {'ocr_texts': [
+        {'text': text, 'x': x, 'y': y} for text, x, y in entries
+    ]})
+
+
+THREE_CHOICE_BASE = [
+    ('跳过', 1737, 75),
+    ('蓝天白云', 1428, 447), ('澄澈大海', 1426, 542), ('都很喜欢', 1428, 643),
+    ('蕾米埃尔', 958, 747), ('你呢？共犯小姐更喜欢哪-', 900, 888), ('一个？', 1250, 888), ('》', 1542, 976),
+]
+
+
+def assert_three_choice_decision(observation: QuestObservation) -> None:
+    assert observation.option_icon_rows == (466, 564, 662)
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    assert [option.text for option in choice_options(observation)] == ['蓝天白云', '澄澈大海', '都很喜欢']
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    assert decision.text == '澄澈大海'
+    assert decision.step_id == 'clear_sea_choice'
+    assert deny_click(observation, ClickExpectation(QuestScreen.CHOICE, decision.text, ())) is None
+
+
+def test_live_three_option_clear_sea_choice() -> None:
+    assert_three_choice_decision(three_choice_frame_observation(THREE_CHOICE_BASE))
+
+
+@pytest.mark.parametrize('strays', [
+    [('云浪', 900, 430), ('CLOUDSAIL', 950, 470)],
+    [('云浪', 1428, 300), ('CLOUDSAIL', 1200, 542)],
+])
+def test_three_option_clear_sea_choice_ignores_scene_text(strays: list[tuple[str, int, int]]) -> None:
+    assert_three_choice_decision(three_choice_frame_observation(THREE_CHOICE_BASE + strays))
+
+
+def test_three_option_layout_allows_one_empty_row() -> None:
+    observation = manual_choice_observation([
+        ('蓝天白云', 1428, 447), ('都很喜欢', 1428, 643),
+    ], (466, 564, 662))
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.STOP
+
+
+def test_isolated_top_option_row_is_not_choice() -> None:
+    observation = manual_choice_observation([('蓝天白云', 1428, 447)], (466,))
+    assert classify(observation)[0] is not QuestScreen.CHOICE
+
+
+def test_top_and_middle_without_bottom_is_not_choice() -> None:
+    observation = manual_choice_observation([
+        ('蓝天白云', 1428, 447), ('澄澈大海', 1426, 542),
+    ], (466, 564))
+    assert classify(observation)[0] is not QuestScreen.CHOICE
+
+
+def test_three_options_without_preferred_answer_stops() -> None:
+    observation = manual_choice_observation([
+        ('蓝天白云', 1428, 447), (' unrelated ', 1426, 542), ('都很喜欢', 1428, 643),
+    ], (466, 564, 662))
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    assert decide_dialogue(REMIEL, observation, DialogueProgress()).action is QuestAction.STOP
