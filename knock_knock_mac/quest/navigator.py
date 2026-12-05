@@ -30,6 +30,7 @@ from .minimap import (
     find_marker,
     heading_median,
     marker_stable,
+    player_facing,
     target_bearing,
 )
 from .focus import find_label
@@ -71,6 +72,15 @@ STATUS_REASON: dict[NavStatus, ReasonCode | None] = {
     NavStatus.HEADING_UNREADABLE: ReasonCode.HEADING_UNREADABLE,
     NavStatus.INPUT_FAILED: ReasonCode.INPUT_FAILED,
 }
+
+
+FACING_MARKER_MIN_PX = 6.0
+FACING_TOL_DEG = 12.0
+LABEL_X_LO = 950.0
+LABEL_X_HI = 1100.0
+LABEL_X_EDGE_LO = 320.0
+LABEL_X_EDGE_HI = 1400.0
+CLOSE_SERVO_MAX_PULSES = 6
 
 
 @dataclass(frozen=True)
@@ -121,10 +131,16 @@ class NavConfig:
     use_blocked_memory: bool = False
     use_camera_face: bool = False
     face_before_interact: bool = True
-    face_tolerance_deg: float = 25.0
+    face_tolerance_deg: float = FACING_TOL_DEG
     face_turn_hold: float = 0.08
     face_max_turns: int = 4
     face_close_m: float = 3.5
+    facing_marker_min_px: float = FACING_MARKER_MIN_PX
+    label_x_lo: float = LABEL_X_LO
+    label_x_hi: float = LABEL_X_HI
+    label_x_edge_lo: float = LABEL_X_EDGE_LO
+    label_x_edge_hi: float = LABEL_X_EDGE_HI
+    close_servo_max_pulses: int = CLOSE_SERVO_MAX_PULSES
     blocked_pulse_px: float = 1.5
     camera_face_min_m: float = 5.0
     feet_center: tuple[float, float] = (960.0, 820.0)
@@ -159,6 +175,7 @@ class NavSensors:
     offscreen: Callable[[Any, Sequence[Any]], tuple[bool, float | None]] | None = None
     route: Callable[[Any], list[RouteDot]] | None = None
     elevation: Callable[[Any], MarkerElevation] | None = None
+    facing: Callable[[Any], Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +243,7 @@ class Navigator:
             offscreen=injected.offscreen or offscreen_indicator,
             route=injected.route or find_route_dots,
             elevation=injected.elevation or read_marker_elevation,
+            facing=injected.facing or player_facing,
         )
         self._reset()
 
@@ -260,6 +278,14 @@ class Navigator:
         self._round_index = 0
         self._measure_index = 0
         self._last_inside_marker: tuple[Marker, float, int] | None = None
+        self._servo_pulses = 0
+        self._servo_dir: str | None = None
+        self._round_facing: Any = None
+        self._last_facing_source = 'none'
+        self._last_facing_deg: float | None = None
+        self._pulse_facing_source: str | None = None
+        self._pulse_facing_error: float | None = None
+        self._pulse_servo_dir: str | None = None
 
     def navigate(self, profile: QuestProfile) -> NavResult:
         """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
@@ -308,6 +334,8 @@ class Navigator:
                     if adjacent_hidden:
                         assert self._last_inside_marker is not None
                         focus_rd = replace(rd, marker=self._last_inside_marker[0])
+                        if self._close_alignment_step(focus_rd, None):
+                            continue
                         self._focus_step(focus_rd, names, effective_last)
                         continue
                     npc_seen = rd.label_present or rd.offscreen[0]
@@ -333,6 +361,8 @@ class Navigator:
                 zone = close or (rd.label_present and marker.kind == 'inside' and dist < self.cfg.label_zone_px)
                 if zone:
                     self._retry = False
+                    if self._close_alignment_step(rd, marker):
+                        continue
                     self._focus_step(rd, names, effective_last)
                 else:
                     self._navigate_step(rd)
@@ -459,6 +489,9 @@ class Navigator:
             'marker_y': marker.y if marker is not None else None,
             'marker_kind': marker.kind if marker is not None else None,
             'route_dots': self._route_count,
+            'facing_source': self._pulse_facing_source,
+            'facing_error_deg': self._pulse_facing_error,
+            'servo_dir': self._pulse_servo_dir,
         })
         if not self.ports.joystick(x2, y2, self.cfg.pulse_move, hold):
             raise _Stop(NavStatus.INPUT_FAILED, kind)
@@ -548,6 +581,9 @@ class Navigator:
 
     def _measure_round(self, names: Sequence[str]) -> _Round:
         self._measure_index += 1
+        self._pulse_facing_source = None
+        self._pulse_facing_error = None
+        self._pulse_servo_dir = None
         looks: list[_Look] = []
         markers: list[Marker | None] = []
         states: list[FocusState] = []
@@ -575,6 +611,13 @@ class Navigator:
         self._route_count = len(route_dots)
         label, label_ambiguous = find_label(last.obs.items, names)
         marker_distance = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) if marker is not None else None
+        self._round_facing = self.sensors.facing(last.frame)
+        facing_deg, facing_dice, facing_margin, facing_source = self._facing_details(last.frame)
+        self._last_facing_deg = facing_deg
+        self._last_facing_source = facing_source
+        facing_error_round = None
+        if marker is not None and facing_deg is not None:
+            facing_error_round = wrap180(target_bearing(marker, center=self.cfg.center) - facing_deg)
         arrows_stable = 0
         for state in reversed(states):
             if state is not FocusState.ARROWS:
@@ -591,6 +634,12 @@ class Navigator:
             'arrows_stable_count': arrows_stable,
             'camera_heading_deg': None if h_fan is None else h_fan[0],
             'facing_world_deg': self.facing_world,
+            'facing_deg': facing_deg,
+            'facing_dice': facing_dice,
+            'facing_margin': facing_margin,
+            'facing_error_deg': facing_error_round,
+            'facing_source': facing_source,
+            'servo_dir': self._servo_dir,
             'route_dots': len(route_dots),
         })
         return _Round(
@@ -688,6 +737,76 @@ class Navigator:
             return h % 360.0
         return (h + 90.0 if float(label.x) < 960.0 else h - 90.0) % 360.0
 
+    def _facing_details(self, frame: Any) -> tuple[float | None, float | None, float | None, str]:
+        """当前轮的玩家朝向：优先视觉箭头，失败时回退到运动学估计。"""
+        reading = self._round_facing if self._round_facing is not None else self.sensors.facing(frame)
+        deg = getattr(reading, 'deg', None)
+        if deg is None and isinstance(reading, (int, float)):
+            deg = float(reading)
+        if deg is not None:
+            return float(deg) % 360.0, getattr(reading, 'dice', None), getattr(reading, 'margin', None), 'visual'
+        if self.facing_world is not None:
+            return self.facing_world, None, None, 'estimate'
+        return None, None, None, 'none'
+
+    def _close_alignment_step(self, rd: _Round, marker: Marker | None) -> bool:
+        """PLAIN 时的近距面向/名牌伺服；发出一次脉冲才返回 True。"""
+        if rd.states[-1] is not FocusState.PLAIN:
+            return False
+        reading = rd.h_fan
+        h = reading[0] if reading is not None else self._last_h
+        if h is None:
+            return False
+        source = 'fan' if reading is not None else 'last'
+        facing_deg, _dice, _margin, facing_source = self._facing_details(rd.last.frame)
+        label, label_ambiguous = find_label(rd.last.obs.items, self._names)
+        if label_ambiguous:
+            label = None
+        dist = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) if marker is not None else None
+
+        if marker is not None and dist is not None and dist >= self.cfg.facing_marker_min_px:
+            bearing = target_bearing(marker, center=self.cfg.center)
+            error = None if facing_deg is None else wrap180(bearing - facing_deg)
+            self.last_target_bearing = bearing
+            self.last_facing_error = None if error is None else abs(error)
+            if error is None or abs(error) <= self.cfg.face_tolerance_deg:
+                return False
+            if self._face_turns >= self.cfg.face_max_turns:
+                return False
+            phi = joystick_phi(bearing, h)
+            self._pulse_facing_source = facing_source
+            self._pulse_facing_error = error
+            self._pulse_servo_dir = 'face'
+            self._servo_dir = 'face'
+            pulse = self._send('face', h, bearing, phi, self.cfg.joy_radius, self.cfg.face_turn_hold, source=source)
+            self._face_turns += 1
+            if pulse.state is MoveState.MOVED and pulse.d is not None and pulse.d > 8.0:
+                self._face_turns = self.cfg.face_max_turns
+            return True
+
+        if label is None or self._servo_pulses >= self.cfg.close_servo_max_pulses:
+            return False
+        # 贴边/被截断的名牌只能说明 NPC 多半在画面外，左右方向虽可知但伺服幅度不可控。
+        if not (self.cfg.label_x_edge_lo < float(label.x) < self.cfg.label_x_edge_hi):
+            return False
+        if float(label.x) > self.cfg.label_x_hi:
+            phi = -90.0
+            servo_dir = 'right'
+        elif float(label.x) < self.cfg.label_x_lo:
+            phi = 90.0
+            servo_dir = 'left'
+        else:
+            self._servo_dir = 'band'
+            return False
+        self._pulse_facing_source = facing_source
+        self._pulse_facing_error = None
+        self._pulse_servo_dir = servo_dir
+        self._servo_dir = servo_dir
+        bearing = (h + phi) % 360.0
+        self._send('servo', h, bearing, phi, self.cfg.joy_radius, self.cfg.short_hold, source=source)
+        self._servo_pulses += 1
+        return True
+
     def _face_context(self, rd: _Round, marker: Marker, h: float) -> tuple[float | None, float | None, bool]:
         """近距目标方位、面向误差和是否进入面向修正区。"""
         dist_px = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
@@ -702,7 +821,9 @@ class Navigator:
         # 只有几乎完全重叠、方位向量本身不可靠时才用名牌；5-8 px 的近距离 marker 仍然比粗左右判断准。
         if dist_px < 2.0:
             bearing = self._plate_fallback_bearing(rd, h) or bearing
-        error = None if self.facing_world is None or bearing is None else abs(wrap180(bearing - self.facing_world))
+        facing_deg, _dice, _margin, facing_source = self._facing_details(rd.last.frame)
+        self._last_facing_source = facing_source
+        error = None if facing_deg is None or bearing is None else abs(wrap180(bearing - facing_deg))
         return bearing, error, close
 
     def _face_target(self, rd: _Round, marker: Marker) -> bool:
@@ -735,6 +856,8 @@ class Navigator:
                 'pulse': self.pulses,
                 'h': h,
                 'facing_world': self.facing_world,
+                'facing_deg': self._last_facing_deg,
+                'facing_source': self._last_facing_source,
                 'target_bearing': bearing,
                 'facing_error': error,
                 'action': action,

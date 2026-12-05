@@ -575,3 +575,126 @@ def estimate_player_center(img: Any) -> tuple[float, float] | None:
     if stats[best, cv2.CC_STAT_AREA] < 100:
         return None
     return float(centroids[best][0]), float(centroids[best][1])
+
+
+FACING_MIN_DICE = 0.90
+FACING_MIN_MARGIN = 0.04
+FACING_CALIBRATION_OFFSET_DEG = 10.0
+
+
+@dataclass(frozen=True)
+class FacingReading:
+    """玩家箭头朝向估计；deg 使用小地图方位（0=右，逆时针）。"""
+
+    deg: float
+    dice: float
+    margin: float
+
+
+_FACING_TEMPLATE_ROWS = (
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '....................####.................',
+    '..................#######................',
+    '.................#########...............',
+    '...............############..............',
+    '.............##############..............',
+    '............################.............',
+    '...........##################............',
+    '...........###################...........',
+    '...........###################...........',
+    '...........####################..........',
+    '...........####################..........',
+    '...........####################..........',
+    '............##################...........',
+    '............##################...........',
+    '............#################............',
+    '.............###############.............',
+    '.............##############..............',
+    '.............#############...............',
+    '..............###########................',
+    '..............##########.................',
+    '..............#########..................',
+    '..............########...................',
+    '...............######....................',
+    '.................###.....................',
+    '..................#......................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+    '.........................................',
+)
+
+
+
+def _rotate_mask(mask: np.ndarray, angle: float) -> np.ndarray:
+    matrix = cv2.getRotationMatrix2D((20, 20), angle, 1.0)
+    return cv2.warpAffine(mask, matrix, (41, 41), flags=cv2.INTER_NEAREST)
+
+
+def _mask_dice(a: np.ndarray, b: np.ndarray) -> float:
+    aa = a > 0
+    bb = b > 0
+    total = int(aa.sum() + bb.sum())
+    return 0.0 if total == 0 else float(2.0 * np.logical_and(aa, bb).sum() / total)
+
+
+def _facing_template() -> np.ndarray:
+    return np.array([[1 if ch == '#' else 0 for ch in row] for row in _FACING_TEMPLATE_ROWS], dtype=np.uint8) * 255
+
+
+def _player_arrow_mask(mini: np.ndarray) -> np.ndarray | None:
+    x0, y0 = int(PLAYER_CENTER[0]) - 25, int(PLAYER_CENTER[1]) - 25
+    crop = mini[y0:int(PLAYER_CENTER[1]) + 26, x0:int(PLAYER_CENTER[0]) + 26]
+    if crop.shape[0] != 51 or crop.shape[1] != 51:
+        return None
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, np.array([15, 80, 130]), np.array([35, 255, 255]))
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    best = None
+    for index in range(1, count):
+        dist2 = (centroids[index][0] - 25) ** 2 + (centroids[index][1] - 25) ** 2
+        if stats[index, 4] >= 20 and (best is None or dist2 < best[0]):
+            best = (dist2, index)
+    if best is None:
+        return None
+    ys, xs = np.where(labels == best[1])
+    out = np.zeros((41, 41), np.uint8)
+    dx, dy = int(round(20 - xs.mean())), int(round(20 - ys.mean()))
+    for x, y in zip(xs, ys):
+        xx, yy = x + dx, y + dy
+        if 0 <= xx < 41 and 0 <= yy < 41:
+            out[yy, xx] = 255
+    return out
+
+
+def player_facing(img: Any) -> FacingReading | None:
+    """读玩家箭头朝向；模板来自 2026-12-05 实机箭头裁剪，5°旋转匹配。"""
+    try:
+        mini = as_minimap(img)
+    except ValueError:
+        return None
+    mask = _player_arrow_mask(mini)
+    if mask is None:
+        return None
+    template = _facing_template()
+    scores = []
+    for delta in range(0, 360, 5):
+        scores.append((_mask_dice(mask, _rotate_mask(template, float(delta))), delta))
+    scores.sort(reverse=True)
+    best_score, delta = scores[0]
+    far = [item for item in scores if min(abs(item[1] - delta), 360 - abs(item[1] - delta)) > 30]
+    margin = best_score - (far[0][0] if far else 0.0)
+    if best_score < FACING_MIN_DICE or margin < FACING_MIN_MARGIN:
+        return None
+    return FacingReading(deg=(270.0 + delta - FACING_CALIBRATION_OFFSET_DEG) % 360.0, dice=float(best_score), margin=float(margin))

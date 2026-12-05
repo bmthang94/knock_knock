@@ -551,3 +551,66 @@ def test_nav_round_event_reports_round_state_and_nulls() -> None:
     assert row['marker_distance_m'] is None
     assert row['label'] is None
     assert row['focus_state'] == 'absent'
+
+
+def _fixed_label_sensors(world: SimWorld, label_x: float, focus_state: FocusState = FocusState.PLAIN):
+    def observe(frame):
+        obs = world.observe(frame)
+        if not obs.items:
+            return obs
+        return replace(obs, items=(type(obs.items[0])(text='露西', x=label_x, y=500),))
+
+    def focus(frame, items, names):
+        del frame, items, names
+        return focus_state
+
+    return replace(world.sensors(), observe=observe, focus=focus, facing=lambda frame: frame.facing)
+
+
+def test_close_plain_misfaced_marker_gets_one_face_pulse_then_focuses() -> None:
+    """marker 10 px 且视觉面向误差 60°：先发一次 face，对准后走正常 ARROWS 判定。"""
+    world = SimWorld(npc_x=10.0, heading=0.0, facing=60.0, move_scale=0.0)
+    sensors = replace(world.sensors(), facing=lambda frame: frame.facing)
+    result = run_world(world, NavConfig(), sensors)
+    face_rows = [row for row in result.log if row['kind'] == 'face']
+    assert result.status is NavStatus.FOCUSED
+    assert len(face_rows) == 1
+    assert face_rows[0]['phi'] == pytest.approx(0.0)
+    assert face_rows[0]['b'] == pytest.approx(0.0)
+
+
+def test_close_plain_overlap_label_right_gets_servo_pulse() -> None:
+    """marker 重叠不可用时，名牌在右 servo 带外：发一次 phi=-90 的 servo。"""
+    world = SimWorld(npc_x=4.0, heading=0.0, facing=0.0, move_scale=0.0)
+    sensors = _fixed_label_sensors(world, 1250.0)
+    result = run_world(world, NavConfig(), sensors)
+    servo_rows = [row for row in result.log if row['kind'] == 'servo']
+    assert servo_rows
+    assert servo_rows[0]['phi'] == pytest.approx(-90.0)
+    assert len(servo_rows) <= NavConfig().close_servo_max_pulses
+
+
+def test_close_plain_overlap_label_in_band_gets_no_servo_pulse() -> None:
+    world = SimWorld(npc_x=4.0, heading=0.0, facing=0.0, move_scale=0.0)
+    sensors = _fixed_label_sensors(world, 1000.0)
+    result = run_world(world, NavConfig(), sensors)
+    assert result.status is NavStatus.FOCUS_EXHAUSTED
+    assert not [row for row in result.log if row['kind'] == 'servo']
+
+
+def test_close_arrows_never_gets_servo_pulse() -> None:
+    world = SimWorld(npc_x=4.0, heading=0.0, facing=0.0, move_scale=0.0)
+    sensors = _fixed_label_sensors(world, 1250.0, FocusState.ARROWS)
+    result = run_world(world, NavConfig(), sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert not [row for row in result.log if row['kind'] == 'servo']
+
+
+def test_close_servo_budget_exhausted_then_focus_flow_stays_finite() -> None:
+    world = SimWorld(npc_x=4.0, heading=0.0, facing=0.0, move_scale=0.0)
+    sensors = _fixed_label_sensors(world, 1250.0)
+    cfg = NavConfig(close_servo_max_pulses=2)
+    result = run_world(world, cfg, sensors)
+    assert result.status is NavStatus.FOCUS_EXHAUSTED
+    assert len([row for row in result.log if row['kind'] == 'servo']) == 2
+    assert_limits(result, cfg)
