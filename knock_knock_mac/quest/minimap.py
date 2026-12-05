@@ -101,12 +101,21 @@ def _orange_centroid_near(frame: np.ndarray, expected: tuple[float, float]) -> t
         return None
     hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
     hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-    mask = (hue >= 10) & (hue <= 32) & (sat >= 120) & (val >= 130)
-    ys, xs = np.nonzero(mask)
-    if len(xs) < 5:
+    mask = ((hue >= 10) & (hue <= 32) & (sat >= 120) & (val >= 130)).astype(np.uint8)
+    count, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
+    best: tuple[int, float, float] | None = None
+    for index in range(1, count):
+        x, y, width, height, area = stats[index]
+        if area < 5:
+            continue
+        # 碰到搜索窗边界的橙色大块是场景招牌/广告，不是小地图里的玩家箭头。
+        if x == 0 or y == 0 or x + width >= x2 - x1 or y + height >= y2 - y1:
+            continue
+        if best is None or int(area) > best[0]:
+            best = (int(area), x1 + float(centroids[index][0]), y1 + float(centroids[index][1]))
+    if best is None:
         return None
-    cx = x1 + float(xs.mean())
-    cy = y1 + float(ys.mean())
+    cx, cy = best[1], best[2]
     if abs(cx - ex) <= 12.0 and abs(cy - ey) <= 12.0:
         return cx, cy
     return None
@@ -305,8 +314,20 @@ def _find_ringed_avatar(mini: np.ndarray) -> tuple[float, float] | None:
         return None
     return best[1], best[2]
 
+def _circle_purple_score(mini: np.ndarray, x: float, y: float, radius: float) -> float:
+    """圆形候选的发光强度：用内部平均饱和度和亮度，暗色残环得分低。"""
+    hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
+    yy, xx = np.ogrid[:MINIMAP_SIZE, :MINIMAP_SIZE]
+    distance_map = np.sqrt((xx - x) ** 2 + (yy - y) ** 2)
+    inside = distance_map <= radius
+    if not inside.any():
+        return 0.0
+    values = hsv[inside]
+    return float(values[:, 1].mean() + values[:, 2].mean())
+
+
 def find_marker(img: Any) -> Marker | None:
-    """找目标星标；没有或半径过小（只是虚线圆点）返回 None。"""
+    """找目标星标；多个紫色圆并列时优先路线末端附近的亮色发光圆，暗色残环不盖过它。"""
     try:
         mini = as_minimap(img)
     except ValueError:
@@ -315,11 +336,44 @@ def find_marker(img: Any) -> Marker | None:
         purple_mask(mini), cv2.HOUGH_GRADIENT, dp=1, minDist=20,
         param1=100, param2=10, minRadius=_MARKER_MIN_RADIUS, maxRadius=_MARKER_MAX_RADIUS,
     )
+    candidates: list[tuple[float, float, float, float]] = []
     if circles is not None:
-        x, y, radius = max(circles[0], key=lambda c: c[2])
-        if radius >= _MARKER_MIN_ACCEPT_RADIUS:
-            distance = math.hypot(float(x) - CENTER[0], float(y) - CENTER[1])
-            return Marker(float(x), float(y), 'edge' if distance >= MARKER_EDGE_RADIUS else 'inside')
+        for raw_x, raw_y, raw_radius in circles[0]:
+            x, y, radius = float(raw_x), float(raw_y), float(raw_radius)
+            if radius >= _MARKER_MIN_ACCEPT_RADIUS:
+                candidates.append((x, y, radius, _circle_purple_score(mini, x, y, radius)))
+    if candidates:
+        # 无路线证据时保持原来的大圆优先；只有尺寸接近最大圆、且明显更亮更饱和时，
+        # 才让发光证据盖过半径。很小的高亮圆点/碎片不能因此取代大头像。
+        chosen = max(candidates, key=lambda item: item[2])
+        max_radius = chosen[2]
+        bright = max(
+            (item for item in candidates if max_radius - item[2] <= 2.0),
+            key=lambda item: item[3],
+        )
+        if bright is not chosen and bright[3] >= 1.5 * max(chosen[3], 1.0):
+            chosen = bright
+        # 路线点是系统给出的主动引导。链尾明显只接近一个候选时，它比圆形半径/亮度更可靠；
+        # 要求第二名至少再远 15 px，避免两个候选都贴在线路附近时乱换目标。
+        try:
+            from .route import find_route_dots, order_chain
+            dots = find_route_dots(mini)
+            chain = order_chain(dots) if dots else []
+        except Exception:
+            chain = []
+        if len(chain) >= 3:
+            end = chain[-1]
+            distances = sorted(
+                (math.hypot(x - end.x, y - end.y), index)
+                for index, (x, y, _radius, _score) in enumerate(candidates)
+            )
+            nearest_distance, nearest_index = distances[0]
+            second_distance = distances[1][0] if len(distances) > 1 else float('inf')
+            if nearest_distance <= 45.0 and second_distance - nearest_distance >= 15.0:
+                chosen = candidates[nearest_index]
+        x, y = chosen[0], chosen[1]
+        distance = math.hypot(float(x) - CENTER[0], float(y) - CENTER[1])
+        return Marker(float(x), float(y), 'edge' if distance >= MARKER_EDGE_RADIUS else 'inside')
     avatar = _find_ringed_avatar(mini)
     if avatar is None:
         return None

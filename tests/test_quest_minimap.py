@@ -222,3 +222,12 @@ def test_ringed_avatar_does_not_fire_on_player_arrow_false_circle() -> None:
     """自由同行无目标帧里，玩家箭头形成的伪圆没有紫色外环证据。"""
     for name in ('extra_nangong_dlg38_free_no_marker.png', 'extra_nangong_post_dialogue_free_no_marker.png'):
         assert find_marker(read_mini(name)) is None
+
+
+def test_remiel_pier_bright_route_end_marker_beats_dim_ring() -> None:
+    """2026-12-05 实机：右上暗残环不是路线终点；亮圆在线路下端，必须选亮圆。"""
+    marker = find_marker(read_mini('remiel_pier_two_markers.png'))
+    assert marker is not None
+    assert abs(marker.x - 91.5) <= 3.0
+    assert abs(marker.y - 188.5) <= 3.0
+    assert marker.kind == 'edge'

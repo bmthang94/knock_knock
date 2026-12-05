@@ -76,3 +76,11 @@ def test_roof_crops_no_180_flip_with_normal_layout() -> None:
         headings.append(heading)
     deltas = [abs((b - a + 180) % 360 - 180) for a, b in zip(headings, headings[1:])]
     assert max(deltas) < 90.0
+
+
+def test_orange_billboard_does_not_mask_accompany_layout() -> None:
+    """2026-12-05  pier frame：左侧橙色招牌伸进 normal 搜索窗，不能因此误判 UNKNOWN。"""
+    path = FRAMES / 'R04_hud_accompany_orange_signage_masked.png'
+    if not path.exists():
+        pytest.skip('local masked fixture absent')
+    assert detect_hud_layout(read_frame(path.name)) is HudLayout.ACCOMPANY
