@@ -741,3 +741,35 @@ def test_play_promotes_intertitle_resume_lock_before_checkpoint(tmp_path: Path) 
     result = runner._play(remiel, True, 'dialogue')
     assert store.state(remiel.character_id, remiel.event_id) is LockState.IN_PROGRESS
     assert result.status is not ReasonCode.POSSIBLE_PRIOR_INVITE
+
+
+def test_remiel_choice_then_npc_line_advances(tmp_path: Path) -> None:
+    """蕾米埃尔首选项残存 NPC 行也能点击；下一张 NPC 对白帧继续推进。"""
+    remiel = PROFILES['remiel_until_sea_blue']
+    choice_ocr = {'ocr_texts': [
+        {'text': '跳过', 'x': 1737, 'y': 74},
+        {'text': '啊？', 'x': 1456, 'y': 561},
+        {'text': '我明明特意提前赶到的', 'x': 1601, 'y': 562},
+        {'text': '抱歉，', 'x': 1466, 'y': 660},
+        {'text': '可能时间显示有问题', 'x': 1619, 'y': 660},
+        {'text': '蕾米埃尔', 'x': 959, 'y': 748},
+        {'text': '竟然把同伴晾在港口吹海风，不合格！', 'x': 952, 'y': 888},
+    ]}
+    dialogue_ocr = text_ocr([
+        speaker_item('蕾米埃尔'),
+        bottom_text('是我来晚了。'),
+    ])
+    scenes = {
+        'choice': (frame('R01_choice_remiel_first_masked.png'), choice_ocr),
+        'dlg': (synth_advance_frame('remiel_next'), dialogue_ocr),
+        'world': (frame('L11_world_free_companion.png'), ocr('lucia/dlg23.json')),
+    }
+    game = ScriptedGame(scenes, 'choice')
+    game.add_transition('choice', (1400, 520, 1800, 600), 'dlg')
+    game.add_transition('dlg', (1500, 940, 1590, 1010), 'world')
+    result = run_dialogue(game.ports(), remiel, DialogueProgress(), owner_known=False)
+    assert result.status is DialogueStatus.ENDED
+    assert 'opening_early_choice' in result.completed_steps
+    assert len(game.clicks) == 2
+    assert abs(game.clicks[0][0] - 1577) <= 3 and abs(game.clicks[0][1] - 562) <= 3
+    assert abs(game.clicks[1][0] - 1543) <= 8 and abs(game.clicks[1][1] - 977) <= 8

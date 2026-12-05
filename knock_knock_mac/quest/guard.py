@@ -8,7 +8,7 @@ from ..trust.textnorm import contains
 from .errors import ReasonCode
 from .observer import QuestObservation, build_observation
 from .ports import QuestPorts
-from .screens import QuestScreen, classify
+from .screens import QuestScreen, choice_options, classify
 
 CONSUME_KEYWORDS: tuple[str, ...] = (
     '次数',
@@ -52,10 +52,13 @@ def _guarded_text_area(item: OcrItem) -> bool:
     return in_center_modal or in_card_right
 
 
-def _target_visible(observation: QuestObservation, target_text: str | None) -> bool:
+def _target_visible(observation: QuestObservation, target_text: str | None, screen: QuestScreen) -> bool:
     if target_text is None or not target_text:
         return True
-    return any(contains(item.text, target_text) for item in observation.items)
+    candidates = list(observation.items)
+    if screen is QuestScreen.CHOICE:
+        candidates.extend(choice_options(observation))
+    return any(contains(item.text, target_text) for item in candidates)
 
 
 def _screen_forbidden(observation: QuestObservation, screen: QuestScreen) -> bool:
@@ -82,7 +85,7 @@ def deny_click(observation: QuestObservation, expect: ClickExpectation) -> Reaso
     if screen != expect.screen or _screen_forbidden(observation, screen):
         return ReasonCode.FORBIDDEN_SCREEN
 
-    if not _target_visible(observation, expect.target_text):
+    if not _target_visible(observation, expect.target_text, screen):
         return ReasonCode.FORBIDDEN_SCREEN
 
     if screen == QuestScreen.INVITE_CONFIRM:

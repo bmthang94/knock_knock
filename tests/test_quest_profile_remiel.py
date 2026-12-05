@@ -7,6 +7,7 @@ import cv2
 import pytest
 
 from knock_knock_mac.quest.dialogue import DialogueProgress, QuestAction, decide_dialogue
+from knock_knock_mac.quest.guard import ClickExpectation, deny_click
 from knock_knock_mac.quest.invite import ConfirmAction, ContactRow, RowState, decide_confirm, intertitle_matches, match_profile, tracker_owner
 from knock_knock_mac.quest.observer import QuestObservation, build_observation
 from knock_knock_mac.quest.profile_loader import load_bundled_profiles
@@ -149,3 +150,49 @@ def test_live_first_choice_frame_unknown_merged_options_still_stop() -> None:
     assert classify(observation)[0] is QuestScreen.CHOICE
     decision = decide_dialogue(REMIEL, observation, DialogueProgress())
     assert decision.action is QuestAction.STOP
+
+
+FULL_CHOICE_OCR_VARIANTS = [
+    [
+        ('炸弹可乐', 953, 93), ('跳过', 1737, 74), ('āāā', 1480, 450),
+        ('啊？', 1456, 561), ('我明明特意提前赶到的', 1601, 562),
+        ('抱歉，', 1466, 660), ('可能时间显示有问题..', 1619, 660),
+        ('蕾米埃尔', 959, 748), ('竟然把同伴晾在港口吹海风，不合格！', 952, 888), ('》>', 1542, 976),
+    ],
+    [
+        ('炸弹可乐', 953, 93), ('跳过', 1737, 74),
+        ('啊？我明明特意提前赶到的', 1577, 562),
+        ('抱歉，', 1466, 660), ('可能时间显示有问题', 1619, 660),
+        ('蕾米埃尔', 959, 748), ('竟然把同伴晾在港口吹海风，不合格！', 952, 888), ('》>', 1542, 976),
+    ],
+    [
+        ('炸弹可乐', 953, 93), ('跳过', 1737, 74), ('āāāa', 1480, 450),
+        ('啊？', 1456, 561), ('我明明特意提前赶到的', 1601, 562),
+        ('抱歉，', 1466, 660), ('可能时间显示有问题', 1619, 660),
+        ('蕾米埃尔', 959, 748), ('竟然把同伴晾在港口吹海风，不合格！', 952, 888), ('》>', 1542, 976),
+    ],
+]
+
+
+@pytest.mark.parametrize('entries', FULL_CHOICE_OCR_VARIANTS)
+def test_full_frame_ocr_variants_pass_exact_option_click_guard(entries: list[tuple[str, int, int]]) -> None:
+    observation = remiel_choice_frame_observation(entries)
+    assert classify(observation)[0] is QuestScreen.CHOICE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.CLICK_OPTION
+    expect = ClickExpectation(QuestScreen.CHOICE, decision.text, ())
+    assert deny_click(observation, expect) is None
+
+
+def test_post_option_npc_line_is_dialogue_and_advance_is_allowed() -> None:
+    observation = QuestObservation(
+        (
+            item('蕾米埃尔', 959, 748),
+            item('竟然把同伴晾在港口吹海风，不合格！', 952, 888),
+        ),
+        (), (1542, 976), None, None, False,
+    )
+    assert classify(observation)[0] is QuestScreen.DIALOGUE
+    decision = decide_dialogue(REMIEL, observation, DialogueProgress())
+    assert decision.action is QuestAction.ADVANCE
+    assert deny_click(observation, ClickExpectation(QuestScreen.DIALOGUE, None, ())) is None
