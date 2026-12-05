@@ -19,6 +19,7 @@ from quest_harness import (  # noqa: E402
     fake_navigate,
     frame,
     jsonl_ocr,
+    lucia_exit_scenes,
     lucia_full_game,
     ocr,
     rect_around,
@@ -773,3 +774,62 @@ def test_remiel_choice_then_npc_line_advances(tmp_path: Path) -> None:
     assert len(game.clicks) == 2
     assert abs(game.clicks[0][0] - 1577) <= 3 and abs(game.clicks[0][1] - 562) <= 3
     assert abs(game.clicks[1][0] - 1543) <= 8 and abs(game.clicks[1][1] - 977) <= 8
+
+
+# ---------------------------------------------------------------- 退出按钮稳定/区域门禁
+
+
+class _AnimatedExitPanelGame(ScriptedGame):
+    """第一帧把面板按钮 OCR 到 HUD 左上角，之后回到真实按钮位置。"""
+
+    def __init__(self, scenes: dict[str, tuple[object, dict]], start: str, *, recover: bool = True) -> None:
+        super().__init__(scenes, start)
+        self.recover = recover
+        self.panel_ocr_reads = 0
+
+    def ocr(self, frame_obj: object, rect: object = None) -> dict:
+        data = super().ocr(frame_obj, rect)
+        if self.scene != 'exit_panel':
+            return data
+        self.panel_ocr_reads += 1
+        data = copy.deepcopy(data)
+        for entry in data['ocr_texts']:
+            if entry['text'] == '退出同行':
+                # JSON fixture 的 x/y 是左上角；测试直接给中心点语义，宽高清零。
+                if self.recover and self.panel_ocr_reads > 1:
+                    entry['x'], entry['y'] = 918, 708
+                else:
+                    entry['x'], entry['y'] = 395, 31
+                entry['width'], entry['height'] = 0, 0
+        return data
+
+
+def _exit_only_game(*, recover: bool = True) -> _AnimatedExitPanelGame:
+    scenes = {}
+    scenes.update(lucia_exit_scenes())
+    game = _AnimatedExitPanelGame(scenes, 'exit_panel', recover=recover)
+    game.add_transition('exit_panel', rect_around(918, 708, 20), 'exit_confirm')
+    game.add_transition('exit_confirm', rect_around(1114, 625, 40), 'exit_loading')
+    game.add_timed('exit_loading', 2.0, 'after_world')
+    return game
+
+
+def test_exit_button_waits_for_settled_modal_position(tmp_path: Path) -> None:
+    """首帧“退出同行”在 HUD 左上角时绝不点击；稳定到面板按钮后才点真实位置一次。"""
+    game = _exit_only_game(recover=True)
+    runner = QuestRunner(game.ports(), PROFILES, make_store(tmp_path), run_id='r', navigate=fake_navigate())
+    code, _trust = runner._exit_sequence(LUCIA, QuestScreen.EXIT_PANEL, False)
+    assert code is None
+    assert (395, 31) not in game.clicks
+    assert game.clicks.count((918, 708)) == 1
+    assert game.clicks[0] == (918, 708)
+    assert game.clicks[1] == (1149, 648)
+
+
+def test_exit_button_stuck_in_hud_area_is_never_clicked(tmp_path: Path) -> None:
+    """目标一直停在 HUD 区：有界等待后 unexpected_screen，0 点击。"""
+    game = _exit_only_game(recover=False)
+    runner = QuestRunner(game.ports(), PROFILES, make_store(tmp_path), run_id='r', navigate=fake_navigate())
+    code, _trust = runner._exit_sequence(LUCIA, QuestScreen.EXIT_PANEL, False)
+    assert code is ReasonCode.UNEXPECTED_SCREEN
+    assert game.clicks == []

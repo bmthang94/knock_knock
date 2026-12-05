@@ -205,3 +205,20 @@ def test_fake_third_profile_runs_from_json_data_only() -> None:
     decision = decide_dialogue(profile, choice_observation(('假答案',)), DialogueProgress())
     assert decision.action == QuestAction.CLICK_OPTION
     assert decision.text == '假答案'
+
+
+def test_hud_exit_text_alone_does_not_classify_as_exit_panel() -> None:
+    """自由同行 HUD 左上角的“退出同行”只是入口小字；没有 ACCOMPANY LOG 结构证据不算面板。"""
+    hud_only = obs((
+        item('退出同行', 395, 31),
+        item('邀约同行', 235, 59),
+    ), tracker='自由同行', hud=True)
+    assert classify(hud_only)[0] == QuestScreen.WORLD_FREE
+
+    settled_panel = obs((
+        item('退出同行', 918, 708),
+        item('邀约同行', 614, 257),
+        item('ACCOMPANYLOG', 625, 311),
+        item('代理人是否跟随', 796, 559),
+    ))
+    assert classify(settled_panel)[0] == QuestScreen.EXIT_PANEL

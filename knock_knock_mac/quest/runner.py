@@ -19,6 +19,7 @@ from .guard import CONSUME_KEYWORDS, ClickExpectation, deny_click, gated_click
 from .invite import (
     KNOCK_ENTRY,
     MODAL_ZONE,
+    EXIT_BUTTON_ZONE,
     ConfirmAction,
     ConfirmDecision,
     InviteOutcome,
@@ -40,6 +41,7 @@ from .screens import QuestScreen, ScreenOverlays, classify
 
 INTERACT_CLICK: tuple[int, int] = (1577, 803)
 EXIT_HUD_XY: tuple[int, int] = (362, 71)
+EXIT_TARGET_STABLE_PX = 6.0
 EXIT_ACK_READS = 6
 EXIT_ACK_INTERVAL_S = 0.5
 
@@ -507,6 +509,38 @@ class QuestRunner:
             return None, code
         return self._await_screen(want, expect.screen)
 
+    def _stable_exit_target(
+        self,
+        look: _Look,
+        screen: QuestScreen,
+        text: str,
+        zone: tuple[int, int, int, int],
+    ) -> tuple[OcrItem | None, _Look, ReasonCode | None]:
+        """找指定画面里位置稳定两次的目标；动画中的 HUD 小字/面板外文字绝不作为目标。"""
+        previous: tuple[float, float] | None = None
+        current = look
+        for _ in range(EXIT_ACK_READS):
+            if current.screen is not screen:
+                return None, current, ReasonCode.UNEXPECTED_SCREEN
+            targets = [
+                item for item in current.obs.items
+                if equals(item.text, text) and self._inside(item, zone)
+            ]
+            if len(targets) == 1:
+                target = targets[0]
+                point = (float(target.x), float(target.y))
+                moved_sq = (point[0] - previous[0]) ** 2 + (point[1] - previous[1]) ** 2 if previous is not None else 1.0
+                if previous is not None and moved_sq <= EXIT_TARGET_STABLE_PX ** 2:
+                    return target, current, None
+                previous = point
+            else:
+                previous = None
+            if self._stopped():
+                return None, current, ReasonCode.USER_STOP
+            self._sleep(EXIT_ACK_INTERVAL_S)
+            current = self._look()
+        return None, current, ReasonCode.UNEXPECTED_SCREEN
+
     def _exit_sequence(self, profile: QuestProfile, start_screen: QuestScreen, trust: bool) -> tuple[ReasonCode | None, bool]:
         """三下点击退出同行：HUD → 退出同行 → 确认。每步 OCR 确认，绝不重点、绝不点取消。"""
         look: _Look | None = None
@@ -521,12 +555,13 @@ class QuestRunner:
         if start_screen is QuestScreen.EXIT_PANEL:
             if look is None:
                 look = self._look()
-            targets = [i for i in look.obs.items if equals(i.text, '退出同行')]
-            if len(targets) != 1:
-                return ReasonCode.UNEXPECTED_SCREEN, trust
+            target, look, code = self._stable_exit_target(look, QuestScreen.EXIT_PANEL, '退出同行', EXIT_BUTTON_ZONE)
+            if code is not None:
+                return code, trust
+            assert target is not None
             look, code = self._exit_click(
                 'exit_button', ClickExpectation(QuestScreen.EXIT_PANEL, '退出同行', ()),
-                targets[0].x, targets[0].y, QuestScreen.EXIT_CONFIRM,
+                target.x, target.y, QuestScreen.EXIT_CONFIRM,
             )
             if code is not None:
                 return code, trust
@@ -538,13 +573,14 @@ class QuestRunner:
         decision = decide_exit_confirm(lines, profile)
         if decision.action is ConfirmAction.STOP:
             return decision.reason, trust
-        buttons = [i for i in look.obs.items if self._inside(i, MODAL_ZONE) and equals(i.text, '确认')]
-        if len(buttons) != 1:
-            return ReasonCode.UNEXPECTED_SCREEN, trust
+        button, look, code = self._stable_exit_target(look, QuestScreen.EXIT_CONFIRM, '确认', MODAL_ZONE)
+        if code is not None:
+            return code, trust
+        assert button is not None
         code = self._click(
             'exit_confirm',
             ClickExpectation(QuestScreen.EXIT_CONFIRM, '确认', profile.full_name_texts),
-            buttons[0].x, buttons[0].y,
+            button.x, button.y,
         )
         if code is not None:
             return code, trust

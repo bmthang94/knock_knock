@@ -376,3 +376,8 @@ def test_three_options_without_preferred_answer_stops() -> None:
     ], (466, 564, 662))
     assert classify(observation)[0] is QuestScreen.CHOICE
     assert decide_dialogue(REMIEL, observation, DialogueProgress()).action is QuestAction.STOP
+
+
+@pytest.mark.parametrize('name', ('蕾米埃尔·丹', '蕾米埃尔丹', '蕾米埃尔.丹'))
+def test_exit_confirm_accepts_remiel_middle_dot_ocr_variants(name: str) -> None:
+    assert decide_exit_confirm([f'是否结束与{name}的同行邀约？'], REMIEL).action is ConfirmAction.CONFIRM

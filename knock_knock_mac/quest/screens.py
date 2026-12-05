@@ -164,12 +164,14 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
     card = contact_header and card_anchors
     invite_confirm = '发出邀约同行' in joined or ('是否向' in joined and '邀约同行' in joined)
     exit_confirm = '是否结束与' in joined and '同行邀约' in joined
-    exit_panel = any(
-        contains(item.text, '退出同行')
-        or contains(item.text, '代理人是否跟随')
+    # 自由同行 HUD 左上角偶尔也能 OCR 出很小的“退出同行”。它只是打开面板的入口，
+    # 不是面板里的按钮；面板身份必须有 ACCOMPANY LOG/跟随开关这类结构证据。
+    exit_panel_structure = any(
+        contains(item.text, '代理人是否跟随')
         or 'accompanylog' in normalize(item.text)
         for item in items
     )
+    exit_panel = exit_panel_structure
     loading = 'nowloading' in joined or 'bangboonet' in joined
 
     has_choice_rows = bool(observation.option_icon_rows)

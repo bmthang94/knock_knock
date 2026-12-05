@@ -31,6 +31,8 @@ RIGHT_PANE_X = 700
 HEADER_ZONE: tuple[int, int, int, int] = (700, 250, 1000, 305)
 SPEAKER_ZONE: tuple[int, int, int, int] = (850, 715, 1070, 785)
 MODAL_ZONE: tuple[int, int, int, int] = (450, 250, 1450, 800)
+# 实机 1920x1080 面板里“退出同行”按钮中心约 (918,708)；左上角 HUD 小字不是面板按钮。
+EXIT_BUTTON_ZONE: tuple[int, int, int, int] = (700, 620, 1250, 780)
 CARD_TITLE_DY: tuple[int, int] = (25, 90)  # 卡片标题在「赴约对象」上方的距离范围
 CARD_TITLE_DX = 200
 
