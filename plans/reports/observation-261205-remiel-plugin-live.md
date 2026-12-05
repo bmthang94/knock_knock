@@ -2,6 +2,10 @@
 
 范围：蕾米埃尔 Type B 卡「直到海水变蓝」，通过 OD GUI 真实运行。本文只记录当天观察到的事实和对应修复提交；不把未直接读到的游戏状态当作事实。
 
+## Status
+
+一天内的最终结果：一张 Remiel Type B 卡已经通过 plugin 完成到 `pending_verify`；Type A、其他角色、camera-drag、blocked-memory 和 deliberate interrupt resume test 仍未验证或未启用。
+
 ## 运行与修复时间线
 
 | 运行 / 提交 | 观察结果 | 处理 |

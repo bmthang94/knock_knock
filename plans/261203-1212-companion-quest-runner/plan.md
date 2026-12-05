@@ -29,7 +29,7 @@ Nguồn dữ liệu:
 
 1. **Code mới trong `knock_knock_mac/quest/`**; `app.py` chỉ có node mỏng. Không đổi luồng Ben. `quest_runner_enabled` mặc định tắt.
 2. **Ports**: logic thuần Python, mọi thao tác chạm game đi qua `QuestPorts`; test offline dùng giả lập.
-3. **Không xoay camera** trong quest navigator. Joystick tương đối camera; `phi = wrap180(b - h)`; có fallback `h_est` theo điều kiện Phase 4.
+3. **Camera drag tồn tại nhưng mặc định tắt** trong quest navigator (`nav_camera_face`); đường `drag_to` chưa kiểm live. Quyết định với chủ dự án: giữ tắt, chỉ bật nếu một run dừng gần đích mà không tương tác được. Joystick tương đối camera; `phi = wrap180(b - h)`; có fallback `h_est` theo điều kiện Phase 4.
 4. **Phản hồi thay bản đồ**: đo shift minimap sau mỗi xung; `d >= 3 px` là đi được; bị chặn thì thử lại một lần rồi quét góc.
 5. **Hội thoại fail-closed**: chỉ bấm đáp án trong hồ sơ và là `preferred`/đã quan sát. Không chọn nút đầu tùy ý.
 6. **Không dùng code Bagel**: chỉ dùng ý tưởng/tham số trong docs; không chép mã/docstring GPL.
@@ -132,7 +132,7 @@ Mỗi dừng C/D phải ghi `RunResult` + checkpoint + ảnh đã che UID, để
 
 ## Không làm (v1)
 
-Không ghi/phát lại route theo tọa độ, không đọc tường từ minimap, không xoay camera, không nhân vật `丽娜` (Rina)/`苍角` (Soukaku), không đổi luồng Ben ngoài log mỏng đã nêu, không làm observe-only học nhân vật mới, không làm khám phá nhánh Trust cao, không UI reset tiến trình, không commit/push/bump version.
+Không ghi/phát lại route theo tọa độ và không đọc tường từ biên minimap. Minimap vẫn được dùng cho route dots (`nav_route_dots`) và marker. Camera drag mặc định tắt (`nav_camera_face`), chỉ bật theo điều kiện ở quyết định 3. Không nhân vật `丽娜` (Rina)/`苍角` (Soukaku), không đổi luồng Ben ngoài log mỏng đã nêu, không làm observe-only học nhân vật mới, không làm khám phá nhánh Trust cao, không UI reset tiến trình, không commit/push/bump version.
 
 ## Lộ trình v2
 
@@ -172,12 +172,12 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 | 1 | [Baseline and evidence](./phase-01-baseline-and-evidence.md) | Implemented offline (live-unverified) |
 | 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Implemented offline (live-unverified) |
 | 3 | [Vision primitives](./phase-03-vision-primitives.md) | Implemented offline (live-unverified) |
-| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Implemented offline (live-unverified) |
-| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Implemented offline (live-unverified) |
-| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Implemented offline (live-unverified) |
-| 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Implemented offline (live-unverified) |
-| 8 | [App integration](./phase-08-app-integration.md) | Implemented offline (live-unverified) |
-| 9 | [Live verification](./phase-09-live-verification.md) | In progress (partial live; runner not yet run live) |
+| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
+| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
+| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
+| 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | tiếp tục được tình cờ nhiều lần (resume từ màn đen, từ lựa chọn, từ bảng thoát/finalize); chưa có bài kiểm ngắt có chủ đích |
+| 8 | [App integration](./phase-08-app-integration.md) | chạy thật qua plugin cho một thẻ Type B (Remiel, 2026-12-05); điều hướng chỉ một tuyến cầu cảng; `nav_route_dots` bật 4 lần cuối; `nav_camera_face` và `nav_blocked_memory` chưa bật live |
+| 9 | [Live verification](./phase-09-live-verification.md) | một thẻ Type B xong qua plugin; Type A và nhân vật khác chưa |
 | 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
 | 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
 
@@ -187,6 +187,16 @@ Thứ tự lõi: 1 → 2 → (3 ‖ 5) → 4 (cần 3) → 6 (cần 3,4,5) → 7
 
 **Ghi chú Phase 1:** Dev đã xong Phase 1 theo `plans/reports/verification-261203-2323-quest-phase1.md` (591 passed, fixture 58 MB). Điểm chưa xác nhận: Nangong Yu thiếu ảnh hộp mời/hai lựa chọn mở đầu; toast Lucia chỉ có OCR; mục 6 phase-01 còn mơ hồ. Không tự đổi trạng thái phase bằng tay.
 
+## Bằng chứng live 2026-12-05
+
+- Minimap là north-up. Camera heading đọc từ cone vàng bị hai trạng thái lệch khoảng 180° trên nền nâu/vàng; sửa bằng kênh strict-hue trong `562991d`. Với xung có di chuyển, heading thật dùng để đối chiếu là `wrap360(theta_deg - phi_deg)`.
+- `find_marker` từng chọn một vòng mờ làm mồi nhử; sửa `00a7bb1`. HUD layout từng ra UNKNOWN do chữ biển hiệu/mảng nâu trong minimap; sửa qua các commit thời `38a2cb7`, `00a7bb1` và `1c4f06a`.
+- Hàng đáp án live có cả bố cục hai và ba hàng (`y≈466/564/662`), OCR tách mảnh trong từng hàng, có hàng không đọc được `…`, và có biến thể chữ phồn thể.
+- Bảng thoát chỉ được nhận là `EXIT_PANEL` khi có bằng chứng cấu trúc (`ACCOMPANYLOG` / `代理人是否跟随`); nút `退出同行` phải nằm trong `EXIT_BUTTON_ZONE` và ổn định qua hai lần nhìn. Sau khi bấm xác nhận, panel vẫn có thể linger một thời gian ngắn; sửa `171c6ae`.
+- Remiel là NPC có kịch bản: khi người chơi tới gần, NPC đi tới chỗ mới; khoảng cách quan sát live tăng 7.6→21.7 m. Ở một số encounter, dialogue tự mở khi đủ gần.
+- Pulse labelling và outcome logging đã có trong `7a7eb1a`, `dd00bfb`.
+- Type A schedule-trust và Phase 11 vẫn chưa làm.
+
 ## Extension trace
 
 Ranh giới chung là `QuestProfile` + `QuestPorts`. Một nhân vật thứ ba chỉ cần thêm JSON hồ sơ và fixture; ports/navigator/runner/toast/exit giữ nguyên. Test hồ sơ giả thứ ba chứng minh không cần sửa logic.
@@ -195,7 +205,7 @@ Ranh giới chung là `QuestProfile` + `QuestPorts`. Một nhân vật thứ ba 
 
 - Knock Knock mở được từ world bình thường bất kỳ cho quest-only: chủ dự án + quan sát live 2026-12-03.
 - Luồng mời legacy chạy được trên PlayCover nhưng thiếu click xác nhận chọn nhân vật: chủ dự án, 2026-12-03.
-- `自由同行` (Free companion) chỉ hiện sau khi nhiệm vụ chính xong: quan sát 2/2 nhân vật; vẫn cần live verification.
+- `自由同行` (Free companion) chỉ hiện sau khi nhiệm vụ chính xong: quan sát 3/3 ca đã ghi nhận, thêm ca Remiel 2026-12-05.
 - Ảnh hưởng của đáp án tới mức Trust: chưa biết.
 
 ## Success Criteria
@@ -207,7 +217,7 @@ Ranh giới chung là `QuestProfile` + `QuestPorts`. Một nhân vật thứ ba 
 - [ ] Test ngắt giữa `intent`/`result` ở mọi bước cho `resume_decision` đúng.
 - [ ] Test trạng thái khóa `pending_verify → CLOSED_DONE`, `CLOSED_EXPIRED`, `awaiting_done`, `no_pending_card`, `max_quests_reached`.
 - [ ] Không có đường input nào ở nhóm C/D.
-- [ ] Live quest-only hoàn thành ít nhất một thẻ hoặc báo rõ blocker.
+- [x] Live quest-only hoàn thành ít nhất một thẻ hoặc báo rõ blocker. Đã xong một thẻ Type B Remiel qua plugin (2026-12-05).
 - [ ] Sau khi ghép nối xong, live một lượt đầy đủ theo tiêu chí dọn → mời → quest → xác nhận; trước khi ghép nối thì tiêu chí này báo rõ là chưa kiểm chứng.
 - [ ] Mọi chữ Trung trong tài liệu và báo cáo có chú thích tiếng Anh trong ngoặc.
 
