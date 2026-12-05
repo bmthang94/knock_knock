@@ -71,7 +71,15 @@ def _coerce_one(item: Any) -> OcrItem | None:
         x = getattr(center, 'x', None)
         y = getattr(center, 'y', None)
         if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-            return OcrItem(text=data, x=int(round(x)), y=int(round(y)))
+            width = getattr(item, 'w', getattr(item, 'width', None))
+            height = getattr(item, 'h', getattr(item, 'height', None))
+            return OcrItem(
+                text=data,
+                x=int(round(x)),
+                y=int(round(y)),
+                w=int(width) if isinstance(width, (int, float)) else None,
+                h=int(height) if isinstance(height, (int, float)) else None,
+            )
     return None
 
 

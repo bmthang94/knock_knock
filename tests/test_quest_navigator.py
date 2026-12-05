@@ -512,3 +512,42 @@ def test_nangong_adjacent_hidden_marker_fixture_has_focus_but_no_marker() -> Non
     assert find_marker(frame) is None
     assert state is FocusState.ARROWS
     assert can_click_interact(frame, (state, state))
+
+
+def test_nav_round_event_reports_round_state_and_nulls() -> None:
+    """每个测量轮写一条 nav_round；marker/label 缺失时字段为 null。"""
+    from dataclasses import replace as dc_replace
+
+    world = SimWorld(npc_x=20.0)
+    events: list[tuple[str, dict]] = []
+    ports = world.ports()
+    ports.input_context['_event_sink'] = lambda kind, fields: events.append((kind, fields))
+    result = Navigator(ports, NavConfig(), world.sensors()).navigate(profile())
+    assert result.status is NavStatus.FOCUSED
+    rounds = [fields for kind, fields in events if kind == 'nav_round']
+    assert rounds
+    first = rounds[0]
+    assert first['round_index'] == 1
+    assert first['pulses'] == 0
+    assert first['marker']['kind'] in {'inside', 'edge'}
+    assert first['marker_distance_px'] > 0
+    assert first['marker_distance_m'] == pytest.approx(first['marker_distance_px'] / 5.3)
+    assert first['label'] is not None
+    assert {'x', 'y', 'w', 'h'} <= set(first['label'])
+    assert first['focus_state'] in {'plain', 'arrows', 'absent', 'ambiguous'}
+    assert first['arrows_stable_count'] >= 0
+    assert first['camera_heading_deg'] == pytest.approx(0.0)
+    assert first['route_dots'] == 0
+
+    away = SimWorld(npc_x=500.0)
+    events.clear()
+    ports2 = away.ports()
+    ports2.input_context['_event_sink'] = lambda kind, fields: events.append((kind, fields))
+    sensors = dc_replace(away.sensors(), marker=lambda frame: None, focus=lambda frame, items, names: FocusState.ABSENT)
+    Navigator(ports2, NavConfig(max_rounds=1), sensors).navigate(profile())
+    row = [fields for kind, fields in events if kind == 'nav_round'][0]
+    assert row['marker'] is None
+    assert row['marker_distance_px'] is None
+    assert row['marker_distance_m'] is None
+    assert row['label'] is None
+    assert row['focus_state'] == 'absent'

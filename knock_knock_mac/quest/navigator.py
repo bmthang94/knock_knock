@@ -258,6 +258,7 @@ class Navigator:
         self._nav_marker: Marker | None = None
         self._route_count = 0
         self._round_index = 0
+        self._measure_index = 0
         self._last_inside_marker: tuple[Marker, float, int] | None = None
 
     def navigate(self, profile: QuestProfile) -> NavResult:
@@ -546,6 +547,7 @@ class Navigator:
         return _Pulse(state, shift, distance, theta, post)
 
     def _measure_round(self, names: Sequence[str]) -> _Round:
+        self._measure_index += 1
         looks: list[_Look] = []
         markers: list[Marker | None] = []
         states: list[FocusState] = []
@@ -571,6 +573,26 @@ class Navigator:
         route_dots = tuple(self.sensors.route(last.frame)) if self.cfg.use_route_dots else ()
         self._nav_marker = marker
         self._route_count = len(route_dots)
+        label, label_ambiguous = find_label(last.obs.items, names)
+        marker_distance = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) if marker is not None else None
+        arrows_stable = 0
+        for state in reversed(states):
+            if state is not FocusState.ARROWS:
+                break
+            arrows_stable += 1
+        self._event('nav_round', {
+            'round_index': self._measure_index,
+            'pulses': self.pulses,
+            'marker': self._marker_fields(marker),
+            'marker_distance_px': marker_distance,
+            'marker_distance_m': None if marker_distance is None else marker_distance / PX_PER_M,
+            'label': None if label is None or label_ambiguous else {'x': label.x, 'y': label.y, 'w': label.w, 'h': label.h},
+            'focus_state': states[-1].value,
+            'arrows_stable_count': arrows_stable,
+            'camera_heading_deg': None if h_fan is None else h_fan[0],
+            'facing_world_deg': self.facing_world,
+            'route_dots': len(route_dots),
+        })
         return _Round(
             looks=tuple(looks),
             h_fan=h_fan,

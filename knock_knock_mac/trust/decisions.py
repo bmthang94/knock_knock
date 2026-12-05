@@ -43,11 +43,13 @@ ScreenRecognizer = Callable[[Any], 'ScreenEvidence | None']
 
 @dataclass(frozen=True)
 class OcrItem:
-    """一条 OCR 文字及其中心点（全图坐标）。"""
+    """一条 OCR 文字及其中心点（全图坐标）；尺寸可选，纯文本构造时没有。"""
 
     text: str
     x: int
     y: int
+    w: int | None = None
+    h: int | None = None
 
 
 @dataclass(frozen=True)
