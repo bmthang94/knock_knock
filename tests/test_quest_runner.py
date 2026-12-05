@@ -721,3 +721,23 @@ def test_dry_run_missing_perception_ports_still_returns_dry_run(tmp_path: Path) 
     )
     summary = runner.run()
     assert summary.results[0].status is ReasonCode.DRY_RUN
+
+
+def test_play_promotes_intertitle_resume_lock_before_checkpoint(tmp_path: Path) -> None:
+    """邀约确认后断在幕间时只有 INVITE_UNCONFIRMED 锁；续跑必须先转成执行中。"""
+    remiel = PROFILES['remiel_until_sea_blue']
+    store = make_store(tmp_path)
+    store.mark_pending(remiel.character_id, remiel.event_id, remiel.card_title)
+    ports = QuestPorts(
+        screenshot=lambda: black_frame(),
+        ocr=lambda frame_obj, rect=None: {'ocr_texts': []},
+        click=lambda x, y, wait=0.0: True,
+        sleep=lambda seconds: None,
+        is_stopped=lambda: False,
+        now=None,
+        joystick=lambda x, y, hold=0.0: True,
+    )
+    runner = QuestRunner(ports, PROFILES, store, run_id='resume-test')
+    result = runner._play(remiel, True, 'dialogue')
+    assert store.state(remiel.character_id, remiel.event_id) is LockState.IN_PROGRESS
+    assert result.status is not ReasonCode.POSSIBLE_PRIOR_INVITE

@@ -635,6 +635,13 @@ class QuestRunner:
         stage_state, completed = parse_stage(record.stage) if record is not None else (None, frozenset())
         done = bool(record.main_done) if record is not None else False
         trust = bool(record.trust_seen) if record is not None else False
+        if record is not None and record.state is LockState.INVITE_UNCONFIRMED:
+            try:
+                self.store.mark_in_progress(profile.character_id, profile.event_id)
+            except ProgressUnreadable:
+                return self._result(profile, ReasonCode.PROGRESS_UNREADABLE)
+            except LockConflict:
+                return self._result(profile, ReasonCode.POSSIBLE_PRIOR_INVITE)
 
         if phase == 'arrival':
             state: QuestState | None = QuestState.ARRIVAL
