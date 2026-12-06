@@ -102,3 +102,10 @@ Không đọc: `navigator.py` toàn bộ, `app.py`, audit.
 - [ ] Bộ chạy offline không bấm khi màn lạ, không bấm hai lần, không nhận thưởng nhầm.
 - [ ] Remiel `[信赖]过去的过去` chạy trọn qua plugin trên game thật, có bằng chứng `获得` và trạng thái nhiệm vụ.
 - [ ] Phân biệt rõ trong tài liệu: đã kiểm live / chỉ ngoại tuyến / chưa biết.
+
+
+## 2026-12-06 video observation (Remiel 过去的过去) — facts
+
+- VERIFIED: 跳过剧情 is press-and-HOLD on the top-right pill; while held it reads 跳过 (yellow-green, centre ~(1746,77)); at rest it reads 菜单. STORY_MENU_BUTTON single tap is UNVERIFIED.
+- VERIFIED: after the skip a notice popup 蕾米埃尔已经可以为录像店进行宣传了 appears with a single 确认 (candidate centre (982,665) ±15, unverified). Runner currently treats it as unexpected → must be handled before rewards.
+- VERIFIED: run 599edc8c stopped no_net_progress/marker_distance_not_dropping — marker_distance_px 18.7-49.2 px / marker_distance_m 3.5-9.3 m — target 3.5-9.3 m away in the next room; correct path is out the dark room's LEFT door into the green room. See plans/reports/observation-261206-remiel-trust-past-of-past-video.md.
