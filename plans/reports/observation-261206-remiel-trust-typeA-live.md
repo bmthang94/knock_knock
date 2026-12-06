@@ -73,3 +73,11 @@
 - 绿色 banner 的准确文字是 `信赖度等阶提升`，小字是 `Good job!`；不是普通的 `信赖度提升` toast。
 - `密友同行` 的台词在 701 尚未出现；703–706 才可见 `哎呀，不小心被你抓住了呢。`。
 - 奖励面板第三行可见的是 `提升信赖至「信赖」可领取`，不是另一行 `友好`。
+
+## Owner clarifications (2026-12-06, after the capture)
+
+Provided by the owner from game knowledge; not re-observed in frames unless noted.
+
+- Trigger: on the same day the invitation (companion) quest is completed and fills the Trust ring, `[信赖]传奇的日常` appears automatically in the Inter-Knot (绳网) schedule (日程) and is tracked. It does not appear in the Knock Knock UI. So `加入日程` / time-of-day selection are not needed for this task. (Consistent with the capture: the task was already tracked and shown in the HUD when recording started.)
+- Skip: the story skip is `菜单` (top-right during story) -> first entry `跳过` -> `确认`. Confirmed by a public guide (https://app.3dmgame.com/gl/513107.html) and by frame 636 (the `菜单` button is visible top-right). The owner remembers the skip only passes segments that do not force a choice; the guide does not state this, so treat it as unverified. Whether the skip was confirmed in this run is still not captured.
+- Type B = companion-card flow (`开始邀约同行`, immediate route start, `赴约对象:` portraits). Type A = legacy schedule flow (`加入日程`, time-of-day selection, `查看日程`). The Trust task is a schedule task but needs no join step.
