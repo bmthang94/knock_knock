@@ -695,46 +695,60 @@ def test_escape_trigger_fires_on_flat_stuck_window() -> None:
     from knock_knock_mac.quest.navigator import escape_triggered
 
     cfg = NavConfig(escape_enabled=True)
-    history = [(5.0 + i * 0.05, False) for i in range(6)]
+    history = [(5.0 + (0.4 if i % 2 else -0.4), False) for i in range(6)]
     assert escape_triggered(history, 8, cfg) is True
-    # 脉冲不足不触发
     assert escape_triggered(history, 4, cfg) is False
-    # 距离有净推进不触发
     improving = [(6.0 - i * 0.5, False) for i in range(6)]
     assert escape_triggered(improving, 10, cfg) is False
-    # 有铭牌不触发
     labelled = [(5.0, False)] * 5 + [(5.0, True)]
     assert escape_triggered(labelled, 10, cfg) is False
-    # 距离缺失不触发
-    missing = [(5.0, False)] * 5 + [(None, False)]
-    assert escape_triggered(missing, 10, cfg) is False
+    sparse = [(5.0, False), (None, False)] * 6
+    assert escape_triggered(sparse, 10, cfg) is True
+
+
+def test_escape_trigger_no_fire_slow_steady_approach() -> None:
+    """慢但稳定推进不触发：6 轮净降 1.0m（前 3 均值 - 后 3 均值 = 1.0 >= 0.5），叠加 ±0.4 交替噪声。"""
+    from knock_knock_mac.quest.navigator import escape_triggered
+
+    cfg = NavConfig(escape_enabled=True)
+    base = [7.0, 6.8, 6.6, 6.4, 6.2, 6.0]
+    noise = [-1.5, 1.5, 0.0, -1.5, 1.5, 0.0]  # 两半窗口内各自抵消，不影响均值差
+    history = [(d + noise[i], False) for i, d in enumerate(base)]
+    assert escape_triggered(history, 10, cfg) is False
+
+
+def test_escape_trigger_no_fire_far_target() -> None:
+    """均值超过 12m 的远目标永不触发。"""
+    from knock_knock_mac.quest.navigator import escape_triggered
+
+    cfg = NavConfig(escape_enabled=True)
+    history = [(15.0 + (0.3 if i % 2 else -0.3), False) for i in range(6)]
+    assert escape_triggered(history, 10, cfg) is False
 
 
 def test_escape_trigger_on_run_599edc8c_replay() -> None:
-    """599edc8c 实测序列回放：严格参数下不触发（测量噪声 4~7.7m 跳变超过 0.6m 平坦窗）。"""
+    """599edc8c 实测序列回放：新抗噪声谓词首次在 round_index=13 触发（脉冲数 8）。"""
     import json as _json
+    import pathlib
 
     from knock_knock_mac.quest.navigator import escape_triggered
 
-    import pathlib
     rows = _json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'quest' / 'nav_csv' / 'nav_rounds_599edc8c.json').read_text())['rounds']
     cfg = NavConfig(escape_enabled=True)
     history: list = []
-    fired_strict = None
-    fired_relaxed = None
-    relaxed = NavConfig(escape_enabled=True, escape_flat_m=4.0)
-    hist2: list = []
+    first = None
+    fires_after_reset = []
     for row in rows:
         focus = row['focus_state'] != 'absent'
         dist = row['marker_distance_m'] if row['marker_kind'] == 'inside' else None
         history.append((dist, focus))
-        hist2.append((dist, focus))
-        if fired_strict is None and escape_triggered(history, row['pulses'], cfg):
-            fired_strict = row['round_index']
-        if fired_relaxed is None and escape_triggered(hist2, row['pulses'], relaxed):
-            fired_relaxed = row['round_index']
-    assert fired_strict is None
-    assert fired_relaxed is not None
+        if escape_triggered(history, row['pulses'], cfg):
+            if first is None:
+                first = row['round_index']
+            fires_after_reset.append(row['round_index'])
+            history = []
+    assert first == 13
+    assert len(fires_after_reset) <= 2
 
 
 def test_escape_trigger_does_not_fire_on_converging_approach() -> None:

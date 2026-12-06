@@ -126,8 +126,8 @@ class NavConfig:
     max_unstable: int = 3
     escape_enabled: bool = False
     escape_trigger_window: int = 6
-    escape_flat_m: float = 0.6
     escape_net_m: float = 0.5
+    escape_max_mean_m: float = 12.0
     escape_trigger_pulses: int = 8
     escape_drop_m: float = 1.0
     escape_max_cycles: int = 2
@@ -234,23 +234,28 @@ def escape_triggered(
     pulses: int,
     cfg: NavConfig,
 ) -> bool:
-    """近而无路触发器：最近 escape_trigger_window 轮连续满足——
+    """近而无路触发器（抗小地图量化噪声）：取最近 escape_trigger_window 轮
+    有 marker 读数的轮（无读数的轮跳过不计），全部满足才触发——
 
-    无铭牌（focus absent）、有 inside 距离读数、距离波动 < escape_flat_m、
-    净推进 < escape_net_m，且已用脉冲数 >= escape_trigger_pulses。
+    这些轮都无铭牌；已用脉冲数 >= escape_trigger_pulses；
+    前 3 轮均值 - 后 3 轮均值 < escape_net_m（净接近不足，倒退也算）；
+    窗口均值 <= escape_max_mean_m（远距离赶路不算「近而无路」）。
     """
-    window = cfg.escape_trigger_window
-    if pulses < cfg.escape_trigger_pulses or len(history) < window:
+    if pulses < cfg.escape_trigger_pulses:
         return False
-    tail = history[-window:]
-    distances: list[float] = []
-    for dist_m, focus_present in tail:
-        if focus_present or dist_m is None:
-            return False
-        distances.append(dist_m)
-    if max(distances) - min(distances) >= cfg.escape_flat_m:
+    readings = [(dist, focus) for dist, focus in history if dist is not None]
+    if len(readings) < cfg.escape_trigger_window:
         return False
-    return distances[0] - distances[-1] < cfg.escape_net_m
+    tail = readings[-cfg.escape_trigger_window:]
+    if any(focus for _dist, focus in tail):
+        return False
+    distances = [dist for dist, _focus in tail]
+    if sum(distances) / len(distances) > cfg.escape_max_mean_m:
+        return False
+    half = len(distances) // 2
+    first_mean = sum(distances[:half]) / half
+    last_mean = sum(distances[-half:]) / half
+    return first_mean - last_mean < cfg.escape_net_m
 
 
 class Navigator:
