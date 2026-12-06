@@ -1,6 +1,7 @@
 """同伴任务画面分类：只根据观察证据分类；证据冲突时 UNKNOWN。"""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import Enum
 
@@ -24,6 +25,12 @@ class QuestScreen(str, Enum):
     INTERTITLE = 'intertitle'
     EXIT_PANEL = 'exit_panel'
     EXIT_CONFIRM = 'exit_confirm'
+    PAUSE_MENU = 'pause_menu'
+    SCHEDULE_LIST = 'schedule_list'
+    MAP_GOTO = 'map_goto'
+    STORY_SKIP_CONFIRM = 'story_skip_confirm'
+    TRUST_REWARDS = 'trust_rewards'
+    REWARD_POPUP = 'reward_popup'
     UNKNOWN = 'unknown'
 
 
@@ -130,6 +137,8 @@ def choice_options(observation: QuestObservation) -> tuple[OcrItem, ...]:
 def _toast_kind(text: str | None) -> str | None:
     if text is None:
         return None
+    if contains(text, '信赖度等阶提升'):
+        return 'rank_up'
     if contains(text, '信赖度大幅提升'):
         return 'greatly_increased'
     if contains(text, '信赖度提升'):
@@ -147,6 +156,89 @@ def _is_bottom_dialogue_text(item: OcrItem) -> bool:
 
 def _is_intertitle_text(item: OcrItem) -> bool:
     return 430 <= item.y <= 650 and 300 <= item.x <= 1500
+
+
+def schedule_trust_entries(items: tuple[OcrItem, ...]) -> list[OcrItem]:
+    """提取日程列表里的 Trust 任务条目；只匹配行首信赖标记。"""
+    result: list[OcrItem] = []
+    for item in items:
+        if re.match(r'^\s*[\[【『「]?\s*信赖\s*[\]】』」]', item.text):
+            result.append(item)
+    return result
+
+
+def schedule_tab_active(frame: object) -> bool:
+    """从画面颜色判断右上“日程”页签是否点亮；无有效图像时返回 False。"""
+    import cv2
+
+    shape = getattr(frame, 'shape', None)
+    if shape is None or len(shape) != 3 or shape[0] < 110 or shape[1] < 1820:
+        return False
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+
+    def score(region: tuple[int, int, int, int]) -> tuple[float, float]:
+        x1, y1, x2, y2 = region
+        crop = hsv[y1:y2, x1:x2]
+        bright = crop[(crop[:, :, 1] > 60) & (crop[:, :, 2] > 80)]
+        if len(bright) < 20:
+            return 0.0, 0.0
+        yellow = ((bright[:, 0] >= 18) & (bright[:, 0] <= 45)).mean()
+        return float(bright[:, 2].mean()), float(yellow)
+
+    schedule_brightness, schedule_yellow = score((1570, 25, 1795, 95))
+    inactive = [
+        score((1035, 25, 1195, 95)),
+        score((1300, 25, 1500, 95)),
+    ]
+    inactive_brightness = max(value[0] for value in inactive)
+    return schedule_yellow >= 0.25 and schedule_brightness >= inactive_brightness + 25
+
+
+def skip_task_name(items: tuple[OcrItem, ...]) -> str | None:
+    """从“是否跳过「任务」的剧情”标题中提取任务名。"""
+    for item in items:
+        if not contains(item.text, '是否跳过') or not contains(item.text, '剧情'):
+            continue
+        match = re.search(r'是否跳过[「『【\[](.+?)[」』】\]]的?剧情', item.text)
+        if match:
+            return match.group(1)
+        match = re.search(r'是否跳过(.+?)的?剧情', normalize(item.text))
+        if match:
+            return match.group(1)
+    return None
+
+
+def reward_rows(items: tuple[OcrItem, ...], frame: object | None = None) -> list[dict[str, object]]:
+    """提取信赖奖励行；有画面证据时才把无状态文字的候选行标成 claimable。"""
+    labels = [item for item in items if normalize(item.text).startswith('提升信赖至')]
+    rows: list[dict[str, object]] = []
+    for label in sorted(labels, key=lambda item: item.y):
+        state_y = label.y + 100
+        state = 'unknown'
+        if any(contains(item.text, '未完成') and 1180 <= item.x <= 1350 and abs(item.y - state_y) <= 40 for item in items):
+            state = 'not_done'
+        elif any(contains(item.text, '已领取') and 1180 <= item.x <= 1350 and abs(item.y - state_y) <= 40 for item in items):
+            state = 'claimed'
+        elif frame is not None and reward_row_claimable(frame, label.y):
+            state = 'claimable'
+        rows.append({'label': label.text, 'y': label.y, 'state': state})
+    return rows
+
+
+def reward_row_claimable(frame: object, row_y: int) -> bool:
+    """检查奖励行右侧是否有暗底亮黄“领取”按钮。"""
+    import cv2
+
+    shape = getattr(frame, 'shape', None)
+    if shape is None or len(shape) != 3:
+        return False
+    x1, y1, x2, y2 = 1192, row_y + 53, 1348, row_y + 145
+    if x1 < 0 or y1 < 0 or x2 > shape[1] or y2 > shape[0]:
+        return False
+    hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+    yellow = ((hsv[:, :, 0] >= 18) & (hsv[:, :, 0] <= 45) & (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 130)).sum()
+    dark = (hsv[:, :, 2] < 70).sum()
+    return int(yellow) >= 250 and int(dark) >= 5000
 
 
 def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays]:
@@ -173,6 +265,42 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
     )
     exit_panel = exit_panel_structure
     loading = 'nowloading' in joined or 'bangboonet' in joined
+
+    pause_labels = {
+        '更多', '勘域编队', '邮件', '设置', '公告', '成就', '绳网', '仓库', '代理人', '商城', '丽都城募', '调频'
+    }
+    normalized_pause_labels = {normalize(label) for label in pause_labels}
+    bottom_labels = {
+        normalize(item.text) for item in items
+        if item.y > 1000 and normalize(item.text) in normalized_pause_labels
+    }
+    pause_menu = len(bottom_labels) >= 6 and normalize('绳网') in bottom_labels
+
+    schedule_tabs = all(any(item.y < 120 and contains(item.text, tab) for item in items) for tab in ('推送', '情报板', '日程'))
+    schedule_stop = any(380 <= item.x <= 560 and 880 <= item.y <= 930 and contains(item.text, '停止追踪') for item in items)
+    schedule_filter = any(1050 <= item.x <= 1200 and 160 <= item.y <= 240 and contains(item.text, '全部') for item in items)
+    schedule_list = schedule_tabs and (schedule_stop or schedule_filter)
+
+    map_goto = (
+        any(1650 <= item.x <= 1850 and 820 <= item.y <= 900 and contains(item.text, '前往') for item in items)
+        and any(1380 <= item.x <= 1540 and 820 <= item.y <= 900 and contains(item.text, '停止追踪') for item in items)
+        and any(160 <= item.y <= 210 and item.x >= 1350 for item in items)
+        and not schedule_tabs
+    )
+    story_skip_confirm = (
+        any(450 <= item.y <= 720 and contains(item.text, '是否跳过') and contains(item.text, '剧情') for item in items)
+        and any(450 <= item.y <= 720 and contains(item.text, '取消') for item in items)
+        and any(450 <= item.y <= 720 and contains(item.text, '确认') for item in items)
+    )
+    trust_rewards = (
+        any(430 <= item.x <= 560 and 175 <= item.y <= 218 and contains(item.text, '信赖奖励') for item in items)
+        and any(normalize(item.text).startswith('提升信赖至') for item in items)
+    )
+    reward_popup = (
+        any(880 <= item.x <= 1040 and 340 <= item.y <= 440 and contains(item.text, '获得') for item in items)
+        and any(900 <= item.x <= 1060 and 730 <= item.y <= 830 and contains(item.text, '确认') for item in items)
+        and not any(contains(item.text, '信赖奖励') for item in items)
+    )
 
     has_choice_rows = bool(observation.option_icon_rows)
     valid_choice = has_choice_rows and choice_rows_valid(observation)
@@ -201,15 +329,20 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
 
     contactish = contact_list or card_anchors
     dialogish = valid_choice or intertitle or dialogue
-    if loading and (contactish or dialogish or invite_confirm or exit_confirm or exit_panel):
+    trustish = pause_menu or schedule_list or map_goto or story_skip_confirm or trust_rewards or reward_popup
+    if loading and (contactish or dialogish or invite_confirm or exit_confirm or exit_panel or trustish):
         return QuestScreen.UNKNOWN, overlays
-    if contactish and (dialogish or exit_panel):
+    if contactish and (dialogish or exit_panel or trustish):
         return QuestScreen.UNKNOWN, overlays
-    if exit_panel and dialogish:
+    if exit_panel and (dialogish or trustish):
         return QuestScreen.UNKNOWN, overlays
     if has_choice_rows and not valid_choice and not loading:
         return QuestScreen.UNKNOWN, overlays
     if card_anchors and not contact_header and not (invite_confirm or loading):
+        return QuestScreen.UNKNOWN, overlays
+
+    trust_screens = sum((pause_menu, schedule_list, map_goto, story_skip_confirm, trust_rewards, reward_popup))
+    if trust_screens > 1 or (trustish and (dialogish or invite_confirm or exit_confirm or exit_panel)):
         return QuestScreen.UNKNOWN, overlays
 
     if loading:
@@ -218,6 +351,18 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
         return QuestScreen.EXIT_CONFIRM, overlays
     if invite_confirm:
         return QuestScreen.INVITE_CONFIRM, overlays
+    if pause_menu:
+        return QuestScreen.PAUSE_MENU, overlays
+    if schedule_list:
+        return QuestScreen.SCHEDULE_LIST, overlays
+    if map_goto:
+        return QuestScreen.MAP_GOTO, overlays
+    if story_skip_confirm:
+        return QuestScreen.STORY_SKIP_CONFIRM, overlays
+    if trust_rewards:
+        return QuestScreen.TRUST_REWARDS, overlays
+    if reward_popup:
+        return QuestScreen.REWARD_POPUP, overlays
     if exit_panel:
         return QuestScreen.EXIT_PANEL, overlays
     if card:
