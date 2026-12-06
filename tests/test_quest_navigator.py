@@ -614,3 +614,43 @@ def test_close_servo_budget_exhausted_then_focus_flow_stays_finite() -> None:
     assert result.status is NavStatus.FOCUS_EXHAUSTED
     assert len([row for row in result.log if row['kind'] == 'servo']) == 2
     assert_limits(result, cfg)
+
+
+def test_stable_arrows_are_ground_truth_despite_marker_facing_error() -> None:
+    """实拍回归：marker 重叠时误差可达 17-30°，但游戏双箭头+按钮本身就是可交互证据。"""
+    import math as _math
+
+    bearing = 20.0
+    radius = 10.0
+    world = SimWorld(
+        npc_x=radius * _math.cos(_math.radians(bearing)),
+        npc_y=-radius * _math.sin(_math.radians(bearing)),
+        heading=0.0,
+        facing=0.0,
+        move_scale=0.0,
+    )
+
+    def focus(frame, items, names):
+        del frame, items, names
+        return FocusState.ARROWS
+
+    sensors = replace(world.sensors(), focus=focus, facing=lambda frame: frame.facing)
+    result = run_world(world, NavConfig(), sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert result.pulses == 0
+    assert not [row for row in result.log if row['kind'] == 'face']
+
+
+def test_single_arrows_then_plain_is_not_focused() -> None:
+    world = SimWorld(npc_x=10.0, heading=0.0, facing=0.0, move_scale=0.0)
+    calls = {'n': 0}
+
+    def focus(frame, items, names):
+        del frame, items, names
+        calls['n'] += 1
+        return FocusState.ARROWS if calls['n'] == 1 else FocusState.PLAIN
+
+    sensors = replace(world.sensors(), focus=focus, facing=lambda frame: frame.facing)
+    result = run_world(world, NavConfig(), sensors)
+    assert result.status is not NavStatus.FOCUSED
+    assert result.status is NavStatus.FOCUS_EXHAUSTED

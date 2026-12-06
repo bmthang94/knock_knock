@@ -304,15 +304,12 @@ class Navigator:
                     marker_dist = math.hypot(rd.marker.x - self.cfg.center[0], rd.marker.y - self.cfg.center[1])
                     self._last_inside_marker = (rd.marker, marker_dist, self._round_index)
                 states = rd.states
-                if rd.marker is not None and self._face_target(rd, rd.marker):
-                    continue
                 arrows = len(states) >= 2 and tuple(states[-2:]) == (FocusState.ARROWS, FocusState.ARROWS)
                 if arrows and self.sensors.can_click(rd.last.frame, states[-2:]):
-                    if self.last_facing_error is not None and self.last_facing_error > self.cfg.face_tolerance_deg:
-                        pass
-                    else:
-                        note = 'facing_unknown' if self.facing_world is None else ''
-                        raise _Stop(NavStatus.FOCUSED, note)
+                    note = 'facing_unknown' if self.facing_world is None else ''
+                    raise _Stop(NavStatus.FOCUSED, note)
+                if rd.marker is not None and states[-1] is not FocusState.ARROWS and self._face_target(rd, rd.marker):
+                    continue
                 effective_last = states[-1]
                 if arrows:
                     self._pending_note = 'interact_missing'

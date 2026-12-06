@@ -317,7 +317,7 @@ class SimWorld:
             return FocusState.ABSENT
         if self.label_mode == 'plain':
             return FocusState.PLAIN
-        if abs(wrap180(bearing - frame.facing)) <= 45.0:
+        if abs(wrap180(bearing - frame.facing)) <= 12.0:
             return FocusState.ARROWS
         return FocusState.PLAIN
 
