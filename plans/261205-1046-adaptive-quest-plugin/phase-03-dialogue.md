@@ -6,6 +6,10 @@ dependencies: [1, 2]
 ---
 # Hội thoại và hồ sơ nháp
 
+**Nhánh lên hạng trong lịch.** Chủ dự án cho phép bỏ qua cốt truyện của đúng nhiệm vụ Trust. Runner riêng mở menu cảnh, đối chiếu tên nhiệm vụ trong hộp skip trước khi xác nhận. Gặp lựa chọn, sai tên hoặc thiếu hộp xác nhận thì dừng. Chỉ áp dụng chính sách chọn đáp án bên dưới khi nói chuyện với NPC mới. Luồng skip đã được quan sát thủ công ở Remiel; còn chờ xác minh bằng plugin.
+
+**Thoát Type B.** Giữ kiểm tra cấu trúc bảng, vị trí nút và tên. Sau xác nhận thoát, cho phép bảng còn đọng và khung hoàn toàn đen (max pixel bằng 0) trong cửa sổ tải `loading_timeout_s`. Ghi cảnh báo `WAIT_LOADING` vào kết quả. Nếu hết hạn, dừng với `TIMEOUT_LOADING`; nếu thấy hai khung WORLD_PLAIN liên tiếp, tiếp tục chốt trạng thái. Khung UNKNOWN có pixel khác 0 vẫn dừng. Replay ba ca phân biệt: đen rồi về world ổn định, đen kéo dài hết hạn, UNKNOWN không đen. [Catch-up mục 2](../handoffs/adaptive-plan-catchup-20261206.md)
+
 **Phạm vi đề xuất.** Mở rộng phần quyết định của `quest/dialogue.py` và `dialogue_runner.py`. Giữ đường thực thi qua guard. Khóa một tình huống theo nguồn nhiệm vụ, nhân vật, thẻ, người nói, câu dẫn và tập đáp án chuẩn hóa. Ghép mảnh OCR trong cùng hàng và giữ cả nguyên văn. Dùng tập đáp án để nhận diện khi game đảo thứ tự. Không dùng số hàng làm khóa.
 
 - [ ] Ở chế độ thường, dùng đáp án đã duyệt cho đúng tình huống. Khi không nhận được câu dẫn, có xung đột đáp án hoặc thiếu danh tính NPC, lưu bằng chứng và nhường cho người chơi.
