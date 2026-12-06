@@ -310,6 +310,7 @@ class TrustTaskRunner:
             max_pulses=self.cfg.nav_max_pulses,
             max_seconds=self.cfg.nav_max_seconds,
             allowed_world_screens=(QuestScreen.WORLD_PLAIN,),
+            escape_enabled=True,
         )
         fn = self.navigate
         if fn is None:

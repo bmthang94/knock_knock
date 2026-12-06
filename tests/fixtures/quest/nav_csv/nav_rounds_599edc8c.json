@@ -1,0 +1,159 @@
+{
+ "run_id": "599edc8c",
+ "rounds": [
+  {
+   "round_index": 1,
+   "pulses": 0,
+   "marker_distance_m": 4.74801114421193,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 2,
+   "pulses": 1,
+   "marker_distance_m": null,
+   "focus_state": "absent",
+   "marker_kind": null
+  },
+  {
+   "round_index": 3,
+   "pulses": 1,
+   "marker_distance_m": 5.443159145944021,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 4,
+   "pulses": 2,
+   "marker_distance_m": 9.277283855095579,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 5,
+   "pulses": 3,
+   "marker_distance_m": null,
+   "focus_state": "absent",
+   "marker_kind": null
+  },
+  {
+   "round_index": 6,
+   "pulses": 3,
+   "marker_distance_m": 4.208223991591149,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 7,
+   "pulses": 4,
+   "marker_distance_m": null,
+   "focus_state": "absent",
+   "marker_kind": null
+  },
+  {
+   "round_index": 8,
+   "pulses": 4,
+   "marker_distance_m": 3.530117583463671,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 9,
+   "pulses": 5,
+   "marker_distance_m": 3.5692308754637643,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 10,
+   "pulses": 6,
+   "marker_distance_m": null,
+   "focus_state": "absent",
+   "marker_kind": null
+  },
+  {
+   "round_index": 11,
+   "pulses": 6,
+   "marker_distance_m": 4.060989292458657,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 12,
+   "pulses": 7,
+   "marker_distance_m": 4.442785280275856,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 13,
+   "pulses": 8,
+   "marker_distance_m": 4.577756675116677,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 14,
+   "pulses": 12,
+   "marker_distance_m": 4.7096168929154825,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 15,
+   "pulses": 13,
+   "marker_distance_m": 7.38902710843001,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 16,
+   "pulses": 14,
+   "marker_distance_m": 4.406579436278289,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 17,
+   "pulses": 15,
+   "marker_distance_m": 7.5675432558497,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 18,
+   "pulses": 16,
+   "marker_distance_m": null,
+   "focus_state": "absent",
+   "marker_kind": null
+  },
+  {
+   "round_index": 19,
+   "pulses": 16,
+   "marker_distance_m": 4.060989292458657,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 20,
+   "pulses": 17,
+   "marker_distance_m": 4.3291506134367586,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 21,
+   "pulses": 18,
+   "marker_distance_m": 7.705993931390688,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  },
+  {
+   "round_index": 22,
+   "pulses": 19,
+   "marker_distance_m": 3.886288664914335,
+   "focus_state": "absent",
+   "marker_kind": "inside"
+  }
+ ]
+}

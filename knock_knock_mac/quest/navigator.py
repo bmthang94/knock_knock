@@ -124,6 +124,14 @@ class NavConfig:
     label_zone_px: float = 30.0
     level_min_m: float = 3.0
     max_unstable: int = 3
+    escape_enabled: bool = False
+    escape_trigger_window: int = 6
+    escape_flat_m: float = 0.6
+    escape_net_m: float = 0.5
+    escape_trigger_pulses: int = 8
+    escape_drop_m: float = 1.0
+    escape_max_cycles: int = 2
+    escape_pulse_hold: float = 0.6
     ambiguous_wait: float = 0.3
     max_rounds: int = 400
     absolute_camera_dirs: tuple[float, ...] = (0.0, 90.0, 180.0, -90.0)
@@ -221,6 +229,30 @@ class _Stop(Exception):
         self.note = note
 
 
+def escape_triggered(
+    history: Sequence[tuple[float | None, bool]],
+    pulses: int,
+    cfg: NavConfig,
+) -> bool:
+    """近而无路触发器：最近 escape_trigger_window 轮连续满足——
+
+    无铭牌（focus absent）、有 inside 距离读数、距离波动 < escape_flat_m、
+    净推进 < escape_net_m，且已用脉冲数 >= escape_trigger_pulses。
+    """
+    window = cfg.escape_trigger_window
+    if pulses < cfg.escape_trigger_pulses or len(history) < window:
+        return False
+    tail = history[-window:]
+    distances: list[float] = []
+    for dist_m, focus_present in tail:
+        if focus_present or dist_m is None:
+            return False
+        distances.append(dist_m)
+    if max(distances) - min(distances) >= cfg.escape_flat_m:
+        return False
+    return distances[0] - distances[-1] < cfg.escape_net_m
+
+
 class Navigator:
     """同伴任务导航器。只调用 joystick/screenshot/ocr/sleep/is_stopped 五个端口。"""
 
@@ -287,6 +319,9 @@ class Navigator:
         self._pulse_facing_source: str | None = None
         self._pulse_facing_error: float | None = None
         self._pulse_servo_dir: str | None = None
+        self._escape_history: list[tuple[float | None, bool]] = []
+        self._escape_phase = 'none'
+        self._escape_cycles = 0
 
     def navigate(self, profile: QuestProfile) -> NavResult:
         """导航到 NPC 取景为止；每次调用都重置全部运行状态。"""
@@ -363,6 +398,21 @@ class Navigator:
                         continue
                     self._focus_step(rd, names, effective_last)
                 else:
+                    dist_m = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) / PX_PER_M
+                    focus_present = states[-1] is not FocusState.ABSENT or rd.label_present
+                    if marker.kind == 'inside' and not focus_present:
+                        self._escape_history.append((dist_m, False))
+                    else:
+                        self._escape_history.append((None if marker.kind != 'inside' else dist_m, focus_present))
+                    if len(self._escape_history) > self.cfg.escape_trigger_window * 2:
+                        self._escape_history = self._escape_history[-self.cfg.escape_trigger_window * 2:]
+                    if (
+                        self.cfg.escape_enabled
+                        and self._escape_cycles < self.cfg.escape_max_cycles
+                        and escape_triggered(self._escape_history, self.pulses, self.cfg)
+                    ):
+                        self._near_escape_cycle(rd)
+                        continue
                     self._navigate_step(rd)
         except _Stop as stop:
             status = stop.status
@@ -639,6 +689,7 @@ class Navigator:
             'facing_source': facing_source,
             'servo_dir': self._servo_dir,
             'route_dots': len(route_dots),
+            'escape_phase': self._escape_phase,
         })
         return _Round(
             looks=tuple(looks),
@@ -1054,6 +1105,50 @@ class Navigator:
         self._count_progress('forward', progress)
         if final.state is not MoveState.MOVED:
             raise _Stop(NavStatus.BLOCKED, 'sealed')
+
+    def _near_escape_cycle(self, rd: _Round) -> None:
+        """近而无路的有界脱困：每轮最多 3 次扫角脉冲，角度取 (+90, -90, 180)。
+
+        距离较脱困前最小值再降 escape_drop_m 或铭牌出现即成功，历史清零；
+        两个 cycle 都失败则回到正常流程（原有的 no_net_progress 停手不变）。
+        """
+        self._escape_cycles += 1
+        self._escape_phase = f'cycle{self._escape_cycles}'
+        history_distances = [dist for dist, _focus in self._escape_history if dist is not None]
+        pre_min = min(history_distances) if history_distances else None
+        succeeded = False
+        alphas = (90.0, -90.0, 180.0)
+        for alpha in alphas:
+            self._guard(True)
+            rd_now = self._measure_round(())
+            if rd_now.marker is None:
+                break
+            if rd_now.label_present:
+                succeeded = True
+                break
+            if pre_min is not None:
+                now_m = math.hypot(rd_now.marker.x - self.cfg.center[0], rd_now.marker.y - self.cfg.center[1]) / PX_PER_M
+                if now_m <= pre_min - self.cfg.escape_drop_m:
+                    succeeded = True
+                    break
+            h, source = self._heading(rd_now)
+            b = target_bearing(rd_now.marker, center=self.cfg.center)
+            phi = wrap180(joystick_phi(b, h) + alpha)
+            self._send('sweep', h, b, phi, self.cfg.joy_radius, self.cfg.escape_pulse_hold, alpha=alpha, source=source)
+            rd_after = self._measure_round(())
+            if rd_after.label_present:
+                succeeded = True
+                break
+            if rd_after.marker is not None and pre_min is not None:
+                after_m = math.hypot(rd_after.marker.x - self.cfg.center[0], rd_after.marker.y - self.cfg.center[1]) / PX_PER_M
+                if after_m <= pre_min - self.cfg.escape_drop_m:
+                    succeeded = True
+                    break
+        self._escape_phase = 'none'
+        if succeeded:
+            self._escape_cycles = 0
+            self._escape_history.clear()
+            self._no_progress = 0
 
     def _focus_step(self, rd: _Round, names: Sequence[str], effective_last: FocusState | None = None) -> None:
         """近距离取景：先试相对 NPC 的视角，再试绝对相机方向。"""

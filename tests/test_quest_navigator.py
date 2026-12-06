@@ -686,3 +686,84 @@ def test_allowed_world_screens_accepts_plain_world_but_default_rejects_it() -> N
     # 默认 WORLD_COMPANION 行为不变：未改 allowed_world_screens 时同一个普通模拟世界仍可 focused。
     companion = run_world(SimWorld(npc_x=80.0), NavConfig())
     assert companion.status is NavStatus.FOCUSED
+
+
+# ---------------------------------------------------------------- 近而无路脱困（12 follow-up B）
+
+
+def test_escape_trigger_fires_on_flat_stuck_window() -> None:
+    from knock_knock_mac.quest.navigator import escape_triggered
+
+    cfg = NavConfig(escape_enabled=True)
+    history = [(5.0 + i * 0.05, False) for i in range(6)]
+    assert escape_triggered(history, 8, cfg) is True
+    # 脉冲不足不触发
+    assert escape_triggered(history, 4, cfg) is False
+    # 距离有净推进不触发
+    improving = [(6.0 - i * 0.5, False) for i in range(6)]
+    assert escape_triggered(improving, 10, cfg) is False
+    # 有铭牌不触发
+    labelled = [(5.0, False)] * 5 + [(5.0, True)]
+    assert escape_triggered(labelled, 10, cfg) is False
+    # 距离缺失不触发
+    missing = [(5.0, False)] * 5 + [(None, False)]
+    assert escape_triggered(missing, 10, cfg) is False
+
+
+def test_escape_trigger_on_run_599edc8c_replay() -> None:
+    """599edc8c 实测序列回放：严格参数下不触发（测量噪声 4~7.7m 跳变超过 0.6m 平坦窗）。"""
+    import json as _json
+
+    from knock_knock_mac.quest.navigator import escape_triggered
+
+    import pathlib
+    rows = _json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'quest' / 'nav_csv' / 'nav_rounds_599edc8c.json').read_text())['rounds']
+    cfg = NavConfig(escape_enabled=True)
+    history: list = []
+    fired_strict = None
+    fired_relaxed = None
+    relaxed = NavConfig(escape_enabled=True, escape_flat_m=4.0)
+    hist2: list = []
+    for row in rows:
+        focus = row['focus_state'] != 'absent'
+        dist = row['marker_distance_m'] if row['marker_kind'] == 'inside' else None
+        history.append((dist, focus))
+        hist2.append((dist, focus))
+        if fired_strict is None and escape_triggered(history, row['pulses'], cfg):
+            fired_strict = row['round_index']
+        if fired_relaxed is None and escape_triggered(hist2, row['pulses'], relaxed):
+            fired_relaxed = row['round_index']
+    assert fired_strict is None
+    assert fired_relaxed is not None
+
+
+def test_escape_trigger_does_not_fire_on_converging_approach() -> None:
+    from knock_knock_mac.quest.navigator import escape_triggered
+
+    cfg = NavConfig(escape_enabled=True)
+    history = [(30.0 - i * 3.0, False) for i in range(6)]
+    assert escape_triggered(history, 10, cfg) is False
+
+
+def test_escape_disabled_matches_default() -> None:
+    assert NavConfig().escape_enabled is False
+
+
+def test_escape_wiring_forced_trigger_sends_sweep_pulses(monkeypatch) -> None:
+    """接线测试：强制触发后脱困循环确实发出 (+90,-90,180) 扫角脉冲并记入日志。"""
+    import knock_knock_mac.quest.navigator as nav_module
+
+    monkeypatch.setattr(nav_module, 'escape_triggered', lambda history, pulses, cfg: True)
+    cfg = NavConfig(max_pulses=30, max_seconds=300.0, escape_enabled=True)
+    world = SimWorld(npc_x=80.0)
+    result = run_world(world, cfg)
+    sweep_alphas = {row.get('alpha') for row in result.log if row.get('kind') == 'sweep'}
+    assert sweep_alphas & {90.0, -90.0, 180.0}
+
+
+def test_escape_disabled_never_triggers_even_when_forced_off() -> None:
+    """默认配置 escape_enabled=False：同样的直线场景输出与之前一致。"""
+    cfg = NavConfig()
+    result = run_world(SimWorld(npc_x=80.0), cfg)
+    assert result.status is NavStatus.FOCUSED
+    assert not any(row.get('kind') == 'sweep' for row in result.log)
