@@ -166,6 +166,14 @@ class _Look:
     overlays: ScreenOverlays
 
 
+def _fully_black(frame: object) -> bool:
+    """场景切换的全黑帧；非图像或无内容时不当作黑帧。"""
+    try:
+        return bool(frame.max() <= 8)
+    except (AttributeError, ValueError):
+        return False
+
+
 class QuestRunner:
     """同伴任务运行器。一个实例跑一整轮（多个任务）。"""
 
@@ -606,7 +614,7 @@ class QuestRunner:
                 return ReasonCode.USER_STOP, trust
             if self._now() - start >= self.cfg.loading_timeout_s:
                 return ReasonCode.TIMEOUT_LOADING, trust
-            if gone.screen is QuestScreen.LOADING:
+            if gone.screen is QuestScreen.LOADING or (gone.screen is QuestScreen.UNKNOWN and _fully_black(gone.frame)):
                 self._warn(ReasonCode.WAIT_LOADING)
                 stable = 0
             elif gone.screen is QuestScreen.WORLD_PLAIN:
@@ -657,7 +665,8 @@ class QuestRunner:
             return self._result(profile, ReasonCode.PROGRESS_UNREADABLE)
         for warning in warnings:
             self._warn(warning)
-        result = RunResult(self.run_id, profile.character_id, profile.event_id, status, tuple(warnings))
+        merged_warnings = tuple(dict.fromkeys((*self.warnings, *warnings)))
+        result = RunResult(self.run_id, profile.character_id, profile.event_id, status, merged_warnings)
         self._emit('result', character_id=profile.character_id, event_id=profile.event_id, status=status.value)
         return result
 

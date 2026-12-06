@@ -867,3 +867,36 @@ def test_lingering_exit_panel_forever_is_bounded_without_extra_click(tmp_path: P
     code, _trust = runner._exit_sequence(LUCIA, QuestScreen.WORLD_FREE, False)
     assert code is ReasonCode.UNEXPECTED_SCREEN
     assert game.clicks == [(362, 71), (982, 730), (1149, 648)]
+
+
+def test_exit_black_transition_waits_then_completes(tmp_path: Path) -> None:
+    game = lucia_full_game()
+    black_ocr = {'ocr_texts': []}
+    game.scenes['exit_loading'] = (black_frame(), black_ocr)
+    store = make_store(tmp_path)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status in (ReasonCode.COMPLETED, ReasonCode.PENDING_VERIFY)
+    assert ReasonCode.WAIT_LOADING in summary.results[0].warnings
+
+
+def test_exit_black_transition_forever_times_out(tmp_path: Path) -> None:
+    game = lucia_full_game()
+    black_ocr = {'ocr_texts': []}
+    game.scenes['exit_loading'] = (black_frame(), black_ocr)
+    game.timed.pop('exit_loading', None)
+    store = make_store(tmp_path)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.TIMEOUT_LOADING
+
+
+def test_exit_nonblack_unknown_is_unexpected(tmp_path: Path) -> None:
+    game = lucia_full_game()
+    img = black_frame().copy(); img[0, 0] = 255
+    game.scenes['exit_loading'] = (img, {'ocr_texts': []})
+    game.timed.pop('exit_loading', None)
+    store = make_store(tmp_path)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.UNEXPECTED_SCREEN
