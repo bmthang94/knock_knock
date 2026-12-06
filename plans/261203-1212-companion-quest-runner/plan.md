@@ -170,14 +170,14 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 | # | Phase | Status |
 |---|-------|--------|
 | 1 | [Baseline and evidence](./phase-01-baseline-and-evidence.md) | Đã làm offline; chưa kiểm live. Còn thiếu ảnh hộp mời Nangong Yu và ảnh toast Lucia. Ảnh đã che từ lần chạy live 2026-12-05 (Remiel) nằm trong tests/fixtures/quest. |
-| 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Đã làm offline. Hồ sơ Remiel (remiel_until_sea_blue) đã chạy thật qua plugin 2026-12-05; neo hội thoại của Remiel tạm bằng chữ đáp án (chưa có lời NPC thật). Hồ sơ Nangong Yu và Lucia chưa chạy thật qua plugin. |
-| 3 | [Vision primitives](./phase-03-vision-primitives.md) | Đã làm offline; đã sửa trên ảnh live 2026-12-05: OCR tách mảnh dòng lựa chọn, bố cục 2 và 3 lựa chọn, dòng ellipsis trống, chữ phồn thể, dấu mục tiêu mờ, hướng camera lật 180°, nhận HUD, nhận bảng thoát. Chưa đọc được hướng nhân vật (đầu mũi tên). |
-| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Chạy thật qua plugin cho một tuyến (cầu cảng, Remiel): tới NPC sau 64 xung (khoảng 581 s). nav_route_dots bật 4 lần cuối; nav_camera_face và nav_blocked_memory chưa bật live; bước quay mặt trước khi tương tác (bật sẵn) chạy 1 lần, ở xung 35. |
-| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Chạy thật cho thẻ Type B Remiel: mở Knock Knock, chọn thẻ, bấm 开始邀约同行 và 确认, qua màn đen, tiếp tục từ màn đen. Type A chưa làm. |
-| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Chạy thật cho Remiel: đủ 7 lựa chọn, tự bấm tương tác một lần, vào 自由同行, thoát đồng hành, ghi pending_verify ([已办] đã đọc trực tiếp ở tab tin nhắn 2026-12-05; Trust chưa kiểm). |
+| 2 | [Quest profiles and contracts](./phase-02-quest-profiles-and-fixtures.md) | Đã làm offline. Hồ sơ Remiel (remiel_until_sea_blue) đã chạy thật qua plugin 2026-12-05; neo hội thoại của Remiel tạm bằng chữ đáp án (chưa có lời NPC thật). Hồ sơ Nangong Yu `nangong_tycoon` đã chạy thật qua plugin 2026-12-06 với các step `opening_depart`, `opening_plan`, `partner_answer`, `exchange_answer`, `often_answer`; Lucia chưa chạy thật qua plugin. |
+| 3 | [Vision primitives](./phase-03-vision-primitives.md) | Đã làm offline; đã sửa trên ảnh live 2026-12-05: OCR tách mảnh dòng lựa chọn, bố cục 2 và 3 lựa chọn, dòng ellipsis trống, chữ phồn thể, dấu mục tiêu mờ, hướng camera lật 180°, nhận HUD, nhận bảng thoát. `player_facing` bằng template mũi tên minimap đã implement offline trong `bde97f0`; khi đứng yên không flicker trên capture 422 khung, nhưng khi đang di chuyển từng nhảy 20°↔350° nên chưa được tin làm tín hiệu điều khiển live. |
+| 4 | [Navigator state machine](./phase-04-navigator-state-machine.md) | Chạy thật qua plugin cho một tuyến (cầu cảng, Remiel): tới NPC sau 64 xung (khoảng 581 s). nav_route_dots bật 4 lần cuối; nav_camera_face và nav_blocked_memory chưa bật live; bước quay mặt trước khi tương tác (bật sẵn) chạy 1 lần, ở xung 35. Với Nangong `ee4b6701`, `approach_2` dừng `focused` sau 2 xung (1 `face` moved, 1 `focus_a`). `d28d5a3` sửa lỗi ARROWS x2 bị veto bởi facing error marker; `bde97f0` thêm close alignment PLAIN-only nhưng dấu servo chưa kiểm live. |
+| 5 | [Contact-card invitation](./phase-05-contact-card-invitation.md) | Chạy thật cho thẻ Type B Remiel: mở Knock Knock, chọn thẻ, bấm 开始邀约同行 và 确认, qua màn đen, tiếp tục từ màn đen. Type A chưa làm. Plugin không tự chọn tab MESSAGE. |
+| 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Chạy thật cho Remiel: đủ 7 lựa chọn, tự bấm tương tác một lần, vào 自由同行, thoát đồng hành, ghi pending_verify ([已办] đã đọc trực tiếp ở tab tin nhắn 2026-12-05). Với Nangong `ee4b6701`: interact một lần tại `(1577,803)`, hội thoại đầy đủ, vào 自由同行, exit HUD/panel/确认 đều bấm được; Trust toast đã thấy trong OCR log. Run kết thúc `unexpected_screen` chỉ vì khung đen sau xác nhận; `96f5ce1` đã sửa offline, chưa rerun live sau sửa. |
 | 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Tiếp tục được tình cờ nhiều lần (từ màn đen, từ lựa chọn, từ bảng thoát/finalize); chưa có bài kiểm ngắt có chủ đích. |
 | 8 | [App integration](./phase-08-app-integration.md) | Chạy thật trong OD (nút Run) cho Remiel. Mỗi lần sửa mã phải khởi động lại OD (khoảng 13 lần ngày 2026-12-05). |
-| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; còn thiếu: Trust, thẻ Type A và nhân vật khác. |
+| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; Nangong `nangong_tycoon` đã xong main quest qua plugin và được owner xác nhận `[已办]大富翁南宫羽` / `委托已完成` ở MESSAGE tab sau reset. Còn thiếu: finalize progress Nangong trong plugin, Lucia live, Trust-rank/smiley, thẻ Type A, ngắt có chủ đích, servo sign, nav_blocked_memory. |
 | 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
 | 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
 
@@ -186,6 +186,17 @@ Phase 2b (Nangong Yu feather-sun profile) done offline; see plans/reports/phase-
 Thứ tự lõi: 1 → 2 → (3 ‖ 5) → 4 (cần 3) → 6 (cần 3,4,5) → 7 (cần 6) → 8 (cần 7) → 9 (cần 8). Phase 10 là tuỳ chọn, cần 2 và 8. Phase 11 cần 8 nhưng bị chặn tới khi main sửa/merge luồng mời; phase này không chặn quest-only. Phase 9 phần quest-only phải chạy trước phase-11; sau phase-11 quest chỉ chạy qua một-lượt-đủ. Lõi v1 = 53h; Phase 10 thêm 4h tuỳ chọn; Phase 11 thêm 4h cho bước ghép nối. Phase 6 cũ 6h được tách thành Phase 6 = 4h (máy trạng thái/hội thoại/vòng nhiều nhiệm vụ) và Phase 7 = 2h (runlog/resume) vì phần đầu chiếm khối lượng chính còn runlog/resume hẹp nhưng cần test đóng ngang riêng. Handoff cũ trong `plans/handoffs/` nếu có thể dùng số phase trước r7; ở đó Phase 7/8/9/10 cũ tương ứng Phase 8/9/10/11 hiện tại.
 
 **Ghi chú Phase 1:** Dev đã xong Phase 1 theo `plans/reports/verification-261203-2323-quest-phase1.md` (591 passed, fixture 58 MB). Điểm chưa xác nhận: Nangong Yu thiếu ảnh hộp mời/hai lựa chọn mở đầu; toast Lucia chỉ có OCR; mục 6 phase-01 còn mơ hồ. Không tự đổi trạng thái phase bằng tay.
+
+## Bằng chứng live 2026-12-06
+
+Xem chi tiết trong `plans/reports/observation-261206-nangong-plugin-live.md`.
+
+- `ee4b6701` là run Nangong đầu tiên đi qua approach/dialogue/free-walk/exit bằng plugin. Approach thứ hai dừng `focused` sau 2 xung; plugin bấm interact đúng một lần tại `(1577,803)`.
+- Run vẫn kết thúc `unexpected_screen` vì sau `确认` game có một khung hoàn toàn đen trong lúc teleport/transition. `96f5ce1` xử lý khung đen này offline trong post-confirm wait loop; chưa có run live sau sửa.
+- `c06cb436` chứng minh lỗi cũ: ARROWS ổn định hai lần và `can_click` đã đúng nhưng bị veto bởi facing error lấy từ marker (17.4° > 12°). `d28d5a3` làm ARROWS x2 + can_click thành ground truth và không gửi face/servo khi ARROWS đang hiện.
+- `bde97f0` thêm `player_facing` và close alignment PLAIN-only. Servo sign chưa được kiểm live; visual facing chỉ đáng tin khi đứng yên, chưa đáng tin khi đang di chuyển.
+- Trust toast live lần đầu thấy trong OCR log: `信赖度提升` lúc 10:10:37 trong dialogue và `信赖度大幅提升` lúc 10:11:16 khi vào `自由同行`; `trust_seen=True` được checkpoint ở free_walk.
+- Owner screenshot sau reset ngày 2026-12-06 xác nhận MESSAGE tab có `[已办]大富翁南宫羽` và `委托已完成`. CONTACTS tab có `剩余邀约 3/3`, tức lượt mời reset theo ngày. Plugin progress của Nangong vẫn chưa finalize; theo code reading lần chạy sau ở plain world sẽ `_finalize` thành `COMPLETED` rồi tiếp tục vòng nhiều nhiệm vụ, không mời lại Nangong.
 
 ## Bằng chứng live 2026-12-05
 

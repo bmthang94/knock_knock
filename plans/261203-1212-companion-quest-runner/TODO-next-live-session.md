@@ -2,13 +2,19 @@
 
 Mỗi lần chạy thật phải được chủ dự án đồng ý. Không phát input ngoài danh sách cho phép của kế hoạch. Chạy plugin thật = computer-use (`orca computer`) bấm Run trong GUI OD ở trang OneDragon; `zzz_od` MCP không nạp plugin bên thứ ba và chỉ dùng để chụp ảnh/OCR/đối chiếu/quan sát độc lập (`click_game`/`touch_drag` chỉ khi MCP có quyền virtual input sau khởi động lại). Mọi ảnh/log đưa vào evidence phải che UID.
 
+## Kết quả live Nangong Yu 2026-12-06
+
+- Run `ee4b6701` đã qua approach/dialogue/free-walk/exit bằng plugin; chi tiết trong `plans/reports/observation-261206-nangong-plugin-live.md`.
+- Run kết thúc `unexpected_screen` vì khung hoàn toàn đen sau `确认`; `96f5ce1` đã sửa offline nhưng chưa rerun live sau sửa.
+- MESSAGE tab sau reset xác nhận `[已办]大富翁南宫羽` và `委托已完成`; plugin progress vẫn cần finalize ở lần chạy sau.
+
 ## Concern cần chạy thật để có thêm thông tin
 
 - [ ] **Fixture hộp mời Nangong Yu** — Lý do: thiếu ảnh thật cho replay. Dữ liệu/cách thu: ảnh đã che UID + OCR hộp `是否向南宫羽发出邀约同行？` (Send a companion invitation to Nangong Yu?) và hai lựa chọn mở đầu. Cần chủ dự án: chờ reset lượt, chạy/chụp lại. Xong: có fixture + test replay. Phase 1,2,5.
 - [ ] **Fixture thẻ hết hạn** — Lý do: `closed_expired` đang `reserved`. Thu ảnh/OCR hàng/thẻ `已过期` (Expired) trước khi dọn. Cần chủ dự án cung cấp/chờ ca thật. Xong: đọc được tên/tiêu đề, bỏ `reserved`. Phase 2,5,6.
-- [x] **Bộ đếm lời mời** — Bằng chứng live 2026-12-05: `剩余邀约` đổi 3/3→2/3 sau khi plugin bắt đầu đồng hành Remiel. Phase 9.
+- [x] **Bộ đếm lời mời** — Bằng chứng live 2026-12-05: `剩余邀约` đổi 3/3→2/3 sau khi plugin bắt đầu đồng hành Remiel. Sau reset ngày 2026-12-06, CONTACTS tab hiện `剩余邀约 3/3`, tức lượt mời reset theo ngày. Phase 9.
 - [ ] **Cuộn danh bạ macOS** — Lý do: `list_scroll_unverified`. Thu video/ảnh trước-sau cuộn + log helper. Cần danh sách dài hơn một màn. Xong: xác nhận hoặc giữ dừng an toàn. Phase 5,9.
-- [ ] **Vòng đời `[已办]` (Done)** — Vẫn mở một phần. Đã kiểm trực tiếp bằng MCP OCR lúc ~16:45 ngày 2026-12-05: tab MESSAGE (tab thứ hai phía trên danh sách trái; tab CONTACTS là tab đầu/biểu tượng điện thoại) có `蕾米埃尔` / `[已办]直到海水变蓝`, `南宫羽` / `[已办]羽毛和太阳一起`, `卢西娅` / `[已办]特供食谱`. Tab CONTACTS hiện subtitle trạng thái `忙碌`/`在线`; ghi chú trước đó rằng `[已办]` “trở lại `在线`” là sai vì đã so hai tab khác nhau. `no_pending_card` và `剩余邀约 2/3` của plugin phù hợp. Chưa biết: `[已办]` giữ bao lâu qua các ngày, và plugin có bắt buộc phải đọc tab MESSAGE không. Trong code hiện tại không thấy chọn tab tường minh: `rows_from_observation` đọc danh sách đang hiện qua `parse_chat_rows` với `remain_keyword=''`, nên không loại tab CONTACTS theo bộ đếm (`knock_knock_mac/quest/invite.py:198-205`), `open_contacts` chỉ bấm `...` rồi chấp nhận CONTACT_LIST/CARD (`invite.py:556-559`), `read_contact_scan` đọc các hàng hiện có (`invite.py:742-766`). Phase 6,8,9.
+- [ ] **Vòng đời `[已办]` (Done)** — Vẫn mở một phần. Đã kiểm trực tiếp bằng MCP OCR lúc ~16:45 ngày 2026-12-05: tab MESSAGE (tab thứ hai phía trên danh sách trái; tab CONTACTS là tab đầu/biểu tượng điện thoại) có `蕾米埃尔` / `[已办]直到海水变蓝`, `南宫羽` / `[已办]羽毛和太阳一起`, `卢西娅` / `[已办]特供食谱`. Sau reset ngày 2026-12-06, owner screenshot xác nhận MESSAGE tab có `[已办]大富翁南宫羽` và message card `委托已完成`; các thẻ cũ Remiel/Lucia vẫn hiện `[已办]`, Ben hiện `[图片]`. Tab CONTACTS hiện subtitle trạng thái `忙碌`/`在线`; ghi chú trước đó rằng `[已办]` “trở lại `在线`” là sai vì đã so hai tab khác nhau. Chưa biết: `[已办]` giữ bao lâu qua nhiều ngày, và plugin có bắt buộc phải đọc tab MESSAGE không. Trong code hiện tại không thấy chọn tab tường minh: `rows_from_observation` đọc danh sách đang hiện qua `parse_chat_rows` với `remain_keyword=''`, nên không loại tab CONTACTS theo bộ đếm (`knock_knock_mac/quest/invite.py:198-205`), `open_contacts` chỉ bấm `...` rồi chấp nhận CONTACT_LIST/CARD (`invite.py:556-559`), `read_contact_scan` đọc các hàng hiện có (`invite.py:742-766`). Phase 6,8,9.
 - [ ] **Đóng ngang có chủ đích** — Vẫn mở. Resume đã xảy ra tình cờ nhiều lần (màn đen, lựa chọn, bảng thoát/finalize), nhưng chưa có bài kiểm ngắt có chủ đích. Thu `quest_runs/<run_id>.jsonl`, `resume_decision`, ảnh màn. Phase 7,9.
 - [ ] **Phase 11 sau merge main** — Lý do: ghép nối thật + log legacy. Thu test chuỗi node và `legacy_runs`. Cần chủ dự án sửa `挑选代理人` (Pick agent)/`点击邀约` (Click invite) rồi merge. Xong: một-lượt-đủ chạy được. Phase 11,9.
 - [ ] **Navigator chạy liền tới NPC** — Concern: máy điều hướng đầy đủ chưa chạy tự động liền. Thu CSV từng xung: tỉ lệ đi được, retry thành công, thoát bằng quét theo góc, số xung/thời gian, sai số `h_est` vs `h`, tỉ lệ input bị bỏ. Xong: có số liệu hiệu chỉnh ngưỡng. Phase 4,9.
@@ -16,8 +22,8 @@ Mỗi lần chạy thật phải được chủ dự án đồng ý. Không phá
 - [ ] **NPC chạy kịch bản/marker mất** — Thu thời điểm marker mất-hiện lại từ log/ảnh định kỳ. Xong: hiệu chỉnh ngưỡng chờ 10 s. Phase 4,6,9.
 - [x] **Ngưỡng thời gian chờ** — Số live Remiel 2026-12-05: run `218de67b` từ joystick intent đầu tới `nav_stop` là 580.8 s (~9 phút 41 giây, không phải ước lượng 11 phút); dialogue qua hai đoạn `218de67b`/`9b81f33c` khoảng 146 s (~70.6 s + ~75.0 s tới checkpoint `free_walk`). Timeout hiện tại không bị vượt trong ca này. Phase 5,6,9.
 - [ ] **Ảnh toast Lucia** — Lý do: hiện chỉ có OCR cho `信赖度大幅提升` (Trust greatly increased). Thu ảnh đã che UID + OCR khi toast xuất hiện. Cần chủ dự án đồng ý chạy Lucia thật. Xong: có fixture ảnh thật. Phase 2,6,9.
-- [ ] **Toast Trust và ảnh hưởng đáp án** — Thu mỗi lượt có/không toast, mức `信赖度提升` (Trust increased) hay `信赖度大幅提升` (Trust greatly increased), ảnh/OCR, đáp án đã chọn. Xong: đủ dữ liệu chuẩn bị v2 khám phá nhánh. Phase 2,6,9.
-- [x] **`自由同行` (Free companion)** — Thêm một ca live Remiel 2026-12-05: chỉ hiện sau khi main quest xong. Phase 6,9.
+- [ ] **Toast Trust và ảnh hưởng đáp án** — Nangong `ee4b6701` đã có bằng chứng OCR log đầu tiên: `信赖度提升` lúc 10:10:37 trong dialogue và `信赖度大幅提升` lúc 10:11:16 khi vào `自由同行`; frame đầu tiên làm boolean bật không được log riêng. Vẫn cần thu thêm mỗi lượt có/không toast, ảnh/OCR và đáp án đã chọn để đánh giá ảnh hưởng đáp án. Phase 2,6,9.
+- [x] **`自由同行` (Free companion)** — Ca live Remiel 2026-12-05 và Nangong `ee4b6701` 2026-12-06 đều chỉ hiện sau khi main quest xong. Phase 6,9.
 - [ ] **Thẻ cùng tiêu đề ngày khác** — Concern: ảnh hưởng khóa `event_id`. Thu ảnh danh bạ các ngày khác nhau. Xong: xác nhận thẻ lặp là lượt mới. Phase 2,6.
 - [ ] **Thứ tự một-lượt-đủ** — Thu log legacy/quest khi ghép nối: dọn → mời → quest → xác nhận. Xong: đúng thứ tự, không click thừa. Phase 9,11.
 - [x] **Tâm joystick `(381,779)`** — Đã dùng live trong các run Remiel 2026-12-05; không phát hiện drift. Phase 4,9.
@@ -29,13 +35,15 @@ Mỗi lần chạy thật phải được chủ dự án đồng ý. Không phá
 - [ ] **Thời gian tổng một lượt 3 nhiệm vụ** — Thu thời gian từng trạng thái và tổng lượt. Xong: so với ngân sách 1500 s/nhiệm vụ, hiệu chỉnh timeout. Phase 6,9.
 - [ ] **Dung lượng fixture 58 MB** — Thu kích thước trước/sau JPEG/thu nhỏ và kết quả OCR. Xong: giảm dung lượng mà OCR vẫn đúng. Phase 1,2.
 - [ ] **Bật `nav_blocked_memory` / `nav_camera_face` có điều kiện** — Chỉ bật khi một run dừng gần đích mà không tương tác được; `nav_camera_face` mặc định vẫn tắt và `drag_to` chưa kiểm live. Phase 4,9.
-- [ ] **Đọc hướng người chơi bằng đầu mũi tên** — Chưa implement; hiện chỉ có heading camera/cone và truth suy ra từ chuyển động. Phase 3,4.
+- [ ] **Hiệu chỉnh hướng người chơi bằng đầu mũi tên** — `player_facing` đã implement offline trong `bde97f0`: 22 moved fixtures median error 18.4°, 19/22 trong 30°; capture 422 khung đứng yên không flicker. Nhưng trong `c06cb436` lúc di chuyển từng nhảy 20°↔350°, nên chưa được tin làm tín hiệu điều khiển live. Cần hiệu chỉnh/đánh giá thêm. Phase 3,4.
+- [ ] **Servo sign calibration** — Dấu `phi=-90/+90` theo label x trong close alignment chưa có servo pulse live nào kiểm chứng; `ee4b6701` không phát sinh servo pulse. Phase 4,9.
+- [ ] **Finalize Nangong progress** — Progress hiện là state `exit`, `main_done=True`, `trust_seen=True`. Theo code reading, lần chạy sau ở plain world sẽ `_finalize` thành `COMPLETED` rồi tiếp tục vòng nhiều nhiệm vụ, không mời lại Nangong; cần xác nhận bằng run thật. Phase 7,9.
 - [ ] **Neo prompt thật cho Remiel** — Neo trong profile hiện trùng text đáp án; cần ghi prompt thật từ ảnh/OCR. Biến thể phồn thể `你贏了` đã thêm. Phase 2,9.
 - [ ] **Hồ sơ Type A schedule-trust** — Chưa làm. Phase 2,9.
-- [ ] **Nhân vật khác** — Chưa chạy/kiểm ngoài Remiel bằng plugin live. Phase 2,9.
+- [ ] **Nhân vật khác** — Nangong `nangong_tycoon` đã chạy live qua plugin; Lucia và các nhân vật còn lại chưa chạy/kiểm bằng plugin live. Phase 2,9.
 - [ ] **Autoreload plugin không cần restart OD + sudo** — Hôm nay cần khoảng 13 lần restart OD; cần cơ chế nạp lại hoặc quy trình nhanh hơn. Phase 8,9.
 - [ ] **Offline replay tool trên stop frames đã lưu** — Chưa có công cụ replay chẩn đoán trực tiếp trên các stop frame. Phase 8,9.
-- [ ] **Kiểm live phần ổn định nút `确认` của exit-confirm** — Đã có stability check offline/code, nhưng chưa được chứng minh trong run live sau fix. Phase 6,9.
+- [ ] **Rerun live sau sửa khung đen exit** — `ee4b6701` đã bấm được exit HUD/panel/`确认`; run sau đó dừng vì khung đen transition. `96f5ce1` đã sửa offline, cần một run live sau sửa để xác nhận đường finalize đầy đủ. Phase 6,9.
 
 ## Dữ liệu cần theo dõi khi chạy thật để nghiệm thu
 
@@ -75,7 +83,7 @@ Quy ước tên: `YYYYMMDD_HHMMSS_<character>_<stage>_<runid>.png` cho ảnh; `<
 - [ ] Hiệu chỉnh ngưỡng `label_zone_px`, `close_marker_px` bằng dữ liệu live (phase liên quan: 4, 9).
 - [ ] Quy ước `joystick(x2, y2, move, hold)` cần khớp adapter Phase 8 và kiểm trên controller thật (phase liên quan: 8, 9).
 - [ ] Replay 44 xung thật: 18 khớp, 26 lệch (đều có lý do). Trong `block_probe_log`, chuỗi quét `STILL` làm Navigator tiếp tục quét thay vì đi thẳng như thí nghiệm tay: so với hành vi thật khi chạy thật (phase liên quan: 4, 9).
-- [ ] Mọi kiểm chứng điều hướng mới chỉ bằng giả lập và replay, chưa chạy game.
+- [ ] Điều hướng đã có các ca live Remiel và Nangong, nhưng hiệu chỉnh đường dài/chặn vật/route vẫn cần thêm dữ liệu; `nav_blocked_memory` chưa bật live.
 
 ## Concern từ Phase 5 (Dev báo, không chặn Phase 6)
 
@@ -87,7 +95,7 @@ Quy ước tên: `YYYYMMDD_HHMMSS_<character>_<stage>_<runid>.png` cho ảnh; `<
 ## Concern từ Phase 6 (Dev báo, không chặn Phase 7)
 
 - [x] `INTERACT_CLICK` (1577,803) đã kiểm live: plugin click một lần và dialogue mở trong run Remiel 2026-12-05.
-- [ ] `EXIT_HUD_XY` vẫn chưa chứng minh live: click thoát live trước fix đi vào text HUD `(395,31)`; click mũi tên HUD `(362,71)` chưa được chứng minh. Toast Trust cũng chưa thấy; plugin ghi `pending_verify` với `trust_not_observed`. Hộp mời thật của Nangong Yu vẫn thiếu (phase liên quan: 6, 9).
+- [x] `EXIT_HUD_XY` đã được dùng trong Nangong `ee4b6701`: plugin bấm exit HUD, panel `退出同行` và `确认` đúng chuỗi. Trust toast cũng đã thấy trong OCR log của run này. Hộp mời thật của Nangong Yu vẫn thiếu vì invitation được làm trước run; rerun live sau `96f5ce1` vẫn cần để kiểm finalize khung đen (phase liên quan: 6, 9).
 - [ ] Phiên thoại thứ hai (`APPROACH_2`) của Lucia chỉ test bằng kịch bản giả; replay Nangong dùng khung hội thoại tổng hợp (phase liên quan: 6, 9).
 - [ ] `quest_dry_run`/`quest_perception_probe` mới ở mức an toàn tối thiểu: hoàn thiện ở Phase 8/9 (phase liên quan: 8, 9).
 - [ ] Còn lại cho Phase 7: runlog ghi-trước bọc `ports.click` (kể cả click trong `invite.py`) và resume theo intent; mã `runlog_unwritable` là mã duy nhất còn trong `PENDING_EMITTERS` (đổi nhãn sang phase 7).
