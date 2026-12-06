@@ -143,6 +143,7 @@ class ScriptedGame:
         self.transitions: dict[str, list[tuple[tuple[int, int, int, int], str]]] = {}
         self.timed: dict[str, tuple[float, str]] = {}
         self.clicks: list[tuple[int, int]] = []
+        self.holds: list[tuple[int, int, float]] = []
         self.joystick_calls: list[tuple[float, float, float, float]] = []
         self.screenshot_count = 0
         self.elapsed = 0.0
@@ -179,6 +180,19 @@ class ScriptedGame:
                 break
         return True
 
+    def hold(self, x: int, y: int, seconds: float) -> bool:
+        """按住输入：与点击同一转移表；单独记录以便断言。"""
+        self.clicks.append((x, y))
+        self.holds.append((x, y, seconds))
+        if self.on_click is not None:
+            self.on_click(x, y)
+        self.sleep(seconds)
+        for rect, target in self.transitions.get(self.scene, []):
+            if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]:
+                self._switch(target)
+                break
+        return True
+
     def joystick(self, x2: float, y2: float, move_time: float, hold_time: float) -> bool:
         self.joystick_calls.append((x2, y2, move_time, hold_time))
         self.sleep(move_time + hold_time)
@@ -202,6 +216,7 @@ class ScriptedGame:
             screenshot=self.screenshot,
             ocr=self.ocr,
             click=self.click,
+            hold=self.hold,
             sleep=self.sleep,
             is_stopped=self.is_stopped,
             now=self.now,

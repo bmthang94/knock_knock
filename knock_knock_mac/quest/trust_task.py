@@ -19,6 +19,8 @@ from .runlog import RunResult
 from .screens import (
     QuestScreen,
     classify,
+    notice_body_text,
+    notice_confirm_visible,
     reward_rows,
     schedule_tab_active,
     schedule_trust_entries,
@@ -29,6 +31,8 @@ from . import trust_ui
 ACK_READS = 6
 WORLD_STABLE_FRAMES = 2
 MAX_REWARD_CLAIMS = 3
+MAX_SKIP_HOLDS = 4
+MAX_NOTICE_POPUPS = 2
 STAGE_ORDER = ('schedule_opened', 'goto_done', 'arrived', 'skipped', 'rewards_claimed', 'closed')
 
 
@@ -78,6 +82,7 @@ class TrustTaskRunner:
             screenshot=ports.screenshot,
             ocr=ports.ocr,
             click=ports.click,
+            hold=ports.hold,
             joystick=ports.joystick,
             camera_drag=ports.camera_drag,
             sleep=self._sleep,
@@ -122,6 +127,14 @@ class TrustTaskRunner:
     def _click(self, label: str, expect: ClickExpectation, x: int, y: int) -> None:
         self._emit('intent', label=label, x=x, y=y)
         code = gated_click(self.ports, expect, x, y)
+        if code is not None:
+            raise _Stop(code)
+        self.clicks.append((label, x, y))
+
+    def _hold(self, label: str, expect: ClickExpectation, x: int, y: int, seconds: float) -> None:
+        """按住输入；与点击同一门禁，失败即停。"""
+        self._emit('intent', label=label, x=x, y=y, hold_s=seconds)
+        code = gated_click(self.ports, expect, x, y, hold_s=seconds)
         if code is not None:
             raise _Stop(code)
         self.clicks.append((label, x, y))
@@ -334,29 +347,112 @@ class TrustTaskRunner:
                 return look
         raise _Stop(ReasonCode.INTERACT_NO_EFFECT)
 
+    def _wait_skip_outcome(self, before_texts: frozenset) -> tuple[_Look, bool]:
+        """按住跳过后分支读取；返回 (look, 按住是否生效)。
+
+        生效判据：转场黑帧/LOADING 出现过，或回到对话/幕间时文本已变化。
+        """
+        saw_transition = False
+        for _ in range(ACK_READS * 2):
+            if self._stopped():
+                raise _Stop(ReasonCode.USER_STOP)
+            self._sleep(self.cfg.poll_s)
+            look = self._look()
+            if look.screen is QuestScreen.CHOICE:
+                raise _Stop(ReasonCode.UNKNOWN_CHOICE)
+            if look.screen is QuestScreen.LOADING or (look.screen is QuestScreen.UNKNOWN and _fully_black(look.frame)):
+                saw_transition = True
+                continue
+            if look.screen is QuestScreen.STORY_SKIP_CONFIRM:
+                return look, True
+            if look.screen in (QuestScreen.DIALOGUE, QuestScreen.INTERTITLE):
+                now_texts = frozenset(item.text for item in look.obs.items)
+                return look, saw_transition or now_texts != before_texts
+            if look.screen is QuestScreen.WORLD_PLAIN:
+                return look, True
+            raise _Stop(ReasonCode.UNEXPECTED_SCREEN)
+        raise _Stop(ReasonCode.UNACKNOWLEDGED_CLICK)
+
     def _skip_story(self, profile: QuestProfile, event_id: str, look: _Look) -> _Look:
+        """按住右上角 pill 跳过剧情；每段一次按住，最多 MAX_SKIP_HOLDS 次。"""
         if look.screen is QuestScreen.CHOICE:
             raise _Stop(ReasonCode.UNKNOWN_CHOICE)
-        if look.screen is not QuestScreen.STORY_SKIP_CONFIRM:
+        if self.ports.hold is None:
+            raise _Stop(ReasonCode.INPUT_FAILED)
+        world: _Look | None = None
+        holds = 0
+        while look.screen is not QuestScreen.STORY_SKIP_CONFIRM:
+            if look.screen is QuestScreen.CHOICE:
+                raise _Stop(ReasonCode.UNKNOWN_CHOICE)
+            if look.screen is QuestScreen.WORLD_PLAIN:
+                world = look
+                break
             if look.screen not in (QuestScreen.DIALOGUE, QuestScreen.INTERTITLE):
                 raise _Stop(ReasonCode.UNEXPECTED_SCREEN)
-            self._click('open_story_menu', ClickExpectation(look.screen, None, ()), *trust_ui.STORY_MENU_BUTTON)
-            try:
-                look = self._wait_for(
-                    lambda item: item.screen is QuestScreen.STORY_SKIP_CONFIRM,
-                    lambda item: item.screen in (QuestScreen.DIALOGUE, QuestScreen.INTERTITLE),
-                )
-            except _Stop as exc:
-                if exc.code is ReasonCode.UNEXPECTED_SCREEN:
-                    raise _Stop(ReasonCode.UNACKNOWLEDGED_CLICK) from None
-                raise
-        task_name = skip_task_name(look.obs.items)
-        if task_name is None or not any(contains(task_name, title) or contains(title, task_name) for title in profile.trust_task.title_texts):
-            raise _Stop(ReasonCode.SKIP_NOT_CONFIRMED)
-        self._click('confirm_skip_story', ClickExpectation(QuestScreen.STORY_SKIP_CONFIRM, '确认', ()), *trust_ui.SKIP_CONFIRM_BUTTON)
-        self._after_skip = True
-        look = self._wait_world(QuestScreen.STORY_SKIP_CONFIRM)
+            if holds >= MAX_SKIP_HOLDS:
+                raise _Stop(ReasonCode.UNACKNOWLEDGED_CLICK)
+            before_texts = frozenset(item.text for item in look.obs.items)
+            self._hold('hold_skip_story', ClickExpectation(look.screen, None, ()), *trust_ui.STORY_SKIP_HOLD, self.cfg.skip_hold_s)
+            holds += 1
+            look, effective = self._wait_skip_outcome(before_texts)
+            if not effective:
+                raise _Stop(ReasonCode.UNACKNOWLEDGED_CLICK)
+        if world is None:
+            if look.screen is not QuestScreen.STORY_SKIP_CONFIRM:
+                raise _Stop(ReasonCode.UNEXPECTED_SCREEN)
+            task_name = skip_task_name(look.obs.items)
+            if task_name is None or not any(contains(task_name, title) or contains(title, task_name) for title in profile.trust_task.title_texts):
+                raise _Stop(ReasonCode.SKIP_NOT_CONFIRMED)
+            self._click('confirm_skip_story', ClickExpectation(QuestScreen.STORY_SKIP_CONFIRM, '确认', ()), *trust_ui.SKIP_CONFIRM_BUTTON)
+            self._after_skip = True
+            world = self._wait_world(QuestScreen.STORY_SKIP_CONFIRM)
+        else:
+            self._after_skip = True
+        world = self._handle_notice_window(world)
         self._checkpoint(profile, event_id, 'skipped', main_done=True)
+        return world
+
+    def _close_notice(self, look: _Look) -> _Look:
+        """点掉一个通知弹窗；按钮画面证据不足或点完仍在都停手。"""
+        if not notice_confirm_visible(look.frame):
+            raise _Stop(ReasonCode.UNEXPECTED_SCREEN)
+        body = notice_body_text(look.obs.items)
+        self._emit('state', state='trust_task', notice_body=body)
+        self._click('close_notice', ClickExpectation(QuestScreen.NOTICE_POPUP, None, ()), *trust_ui.NOTICE_CONFIRM)
+        for _ in range(ACK_READS):
+            if self._stopped():
+                raise _Stop(ReasonCode.USER_STOP)
+            self._sleep(self.cfg.poll_s)
+            look = self._look()
+            if look.screen is not QuestScreen.NOTICE_POPUP:
+                return look
+        raise _Stop(ReasonCode.UNACKNOWLEDGED_CLICK)
+
+    def _handle_notice(self, look: _Look) -> _Look:
+        """处理最多 MAX_NOTICE_POPUPS 个连续通知弹窗。"""
+        closed = 0
+        while look.screen is QuestScreen.NOTICE_POPUP:
+            if closed >= MAX_NOTICE_POPUPS:
+                raise _Stop(ReasonCode.UNEXPECTED_SCREEN)
+            look = self._close_notice(look)
+            closed += 1
+        return look
+
+    def _handle_notice_window(self, world: _Look) -> _Look:
+        """世界稳定后短窗内等通知弹窗（视频里世界帧先于弹窗出现）。"""
+        if world.screen is QuestScreen.NOTICE_POPUP:
+            return self._handle_notice(world)
+        deadline = self._now() + self.cfg.notice_wait_s
+        look = world
+        while self._now() < deadline:
+            if self._stopped():
+                raise _Stop(ReasonCode.USER_STOP)
+            self._sleep(self.cfg.poll_s)
+            look = self._look()
+            if look.screen is QuestScreen.CHOICE:
+                raise _Stop(ReasonCode.UNKNOWN_CHOICE)
+            if look.screen is QuestScreen.NOTICE_POPUP:
+                return self._handle_notice(look)
         return look
 
     # ---------------------------------------------------------------- 奖励
@@ -407,6 +503,8 @@ class TrustTaskRunner:
         )
 
     def _claim_rewards(self, profile: QuestProfile, event_id: str, look: _Look) -> tuple[_Look, int, list[dict[str, object]]]:
+        if look.screen is QuestScreen.NOTICE_POPUP:
+            look = self._handle_notice(look)
         if look.screen is QuestScreen.REWARD_POPUP:
             self._click('confirm_reward_popup', ClickExpectation(QuestScreen.REWARD_POPUP, '确认', ()), *trust_ui.REWARD_POPUP_CONFIRM)
             look = self._wait_rewards(QuestScreen.REWARD_POPUP)
@@ -505,7 +603,7 @@ class TrustTaskRunner:
                 raise _Stop(ReasonCode.USER_STOP)
             stage = self._prepare_progress(profile, event_id)
             first = self._look()
-            if first.screen in (QuestScreen.CARD, QuestScreen.TRUST_REWARDS, QuestScreen.REWARD_POPUP):
+            if first.screen in (QuestScreen.CARD, QuestScreen.TRUST_REWARDS, QuestScreen.REWARD_POPUP, QuestScreen.NOTICE_POPUP):
                 start_rewards = True
             elif stage in ('skipped', 'rewards_claimed', 'closed') and first.screen is QuestScreen.WORLD_PLAIN:
                 start_rewards = True

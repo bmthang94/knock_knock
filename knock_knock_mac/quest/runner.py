@@ -105,6 +105,8 @@ class QuestConfig:
     dialogue: DialogueConfig | None = None
     interact_ack_reads: int = 12
     poll_s: float = 0.5
+    skip_hold_s: float = 1.5
+    notice_wait_s: float = 4.0
 
 
 def decide_exit_confirm(text: str | Sequence[str], profile: QuestProfile) -> ConfirmDecision:

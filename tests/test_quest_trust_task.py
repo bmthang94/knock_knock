@@ -60,7 +60,15 @@ def scenes() -> dict[str, tuple[object, dict]]:
         'rewards': (frame('T08_reward_claim_pills_A686_absolute.png'), trust_ocr('rewards_A686.json')),
         'popup': (black_frame(), trust_ocr('popup_A689.json')),
         'rewards_after': (frame('T10_reward_states_B160_absolute.png'), trust_ocr('rewards_B160.json')),
+        'notice': (notice_frame_image(), trust_ocr('notice_popup_video55.json')),
     }
+
+
+def notice_frame_image() -> object:
+    """通知弹窗帧：黑底 + 按钮区白色文字像素（notice_confirm_visible 的画面证据）。"""
+    img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    img[630:700, 940:1010] = (240, 240, 240)
+    return img
 
 
 def happy_game() -> ScriptedGame:
@@ -70,7 +78,7 @@ def happy_game() -> ScriptedGame:
     game.add_transition('map', rect_around(1739, 857, 18), 'loading')
     game.add_timed('loading', 1.0, 'world')
     game.add_transition('world', rect_around(1577, 803, 20), 'dialogue')
-    game.add_transition('dialogue', rect_around(1727, 123, 15), 'skip')
+    game.add_transition('dialogue', rect_around(1746, 77, 15), 'skip')
     game.add_transition('skip', rect_around(1150, 676, 18), 'loading')
     game.add_transition('world', rect_around(1417, 901, 18), 'contacts')
     game.add_transition('contacts', rect_around(448, 363, 30), 'card')
@@ -97,12 +105,13 @@ def test_happy_path_click_sequence_and_completed(tmp_path: Path, monkeypatch: py
     result = runner.run(REMIEL)
     assert result.status is ReasonCode.COMPLETED
     assert game.clicks == [
-        (1718, 709), (227, 916), (1739, 857), (1577, 803), (1727, 123), (1150, 676),
+        (1718, 709), (227, 916), (1739, 857), (1577, 803), (1746, 77), (1150, 676),
         (1417, 901), (448, 363), (1475, 496), (1270, 450), (978, 776), (1474, 176),
         (1581, 157),
     ]
     assert game.clicks.count((1577, 803)) == 1
-    assert game.clicks.count((1727, 123)) == 1
+    assert game.clicks.count((1746, 77)) == 1
+    assert game.holds == [(1746, 77, 1.5)]
 
 
 def test_no_trust_entry_stops_without_further_click(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,7 +176,8 @@ def test_missing_skip_modal_is_unacknowledged_and_menu_clicked_once(tmp_path: Pa
     game.transitions['dialogue'] = []
     result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
     assert result.status is ReasonCode.UNACKNOWLEDGED_CLICK
-    assert game.clicks.count((1727, 123)) == 1
+    assert game.holds == [(1746, 77, 1.5)]
+    assert game.clicks.count((1746, 77)) == 1
     assert (1150, 676) not in game.clicks
 
 
@@ -479,7 +489,7 @@ def test_choice_after_story_menu_stops_before_skip_confirm(tmp_path: Path, monke
     game.transitions['dialogue'] = [(rect, 'choice') for rect, _target in game.transitions['dialogue']]
     result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
     assert result.status is ReasonCode.UNKNOWN_CHOICE
-    assert game.clicks.count((1727, 123)) == 1
+    assert game.holds == [(1746, 77, 1.5)]
     assert (1150, 676) not in game.clicks
 
 
@@ -569,3 +579,123 @@ def test_a636_ocr_without_story_arrow_pixels_is_not_dialogue() -> None:
     observation = build_observation(black_frame(), trust_ocr('story_A636.json'))
     assert observation.continue_arrow is None
     assert classify(observation)[0] is not QuestScreen.DIALOGUE
+
+
+# ---------------------------------------------------------------- 按住跳过 / 通知弹窗（12 follow-up B）
+
+
+def dialogue_variant(name: str) -> dict:
+    """剧情 OCR 变体：改一行文本，代表跳过一段后的新剧情。"""
+    data = copy.deepcopy(trust_ocr('story_A636.json'))
+    data['ocr_texts'].append({'text': f'变体{name}', 'x': 900, 'y': 600, 'width': 120, 'height': 30})
+    return data
+
+
+def segment_game() -> ScriptedGame:
+    """视频流程：按住 → 黑帧 → 新一段剧情 → 再按住 → 跳过确认框。"""
+    game = happy_game()
+    game.scenes['dialogue2'] = (synth_advance_frame('trust_story'), dialogue_variant('二段'))
+    game.transitions['dialogue'] = [(rect_around(1746, 77, 15), 'loadinga')]
+    game.scenes['loadinga'] = (black_frame(), {'ocr_texts': []})
+    game.timed['loadinga'] = (0.5, 'dialogue2')
+    game.add_transition('dialogue2', rect_around(1746, 77, 15), 'skip')
+    # 确认后走另一条 loading 通道回世界
+    game.transitions['skip'] = [(rect_around(1150, 676, 18), 'loading2')]
+    game.scenes['loading2'] = (black_frame(), {'ocr_texts': []})
+    game.timed['loading2'] = (0.5, 'world')
+    return game
+
+
+def test_hold_segment_then_hold_then_modal_like_video(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = segment_game()
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.COMPLETED
+    assert game.holds == [(1746, 77, 1.5), (1746, 77, 1.5)]
+    assert game.clicks.count((1150, 676)) == 1
+
+
+def test_fifth_hold_never_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """每段按住都「生效」（黑帧转场），但永远不出确认框：最多 4 次按住。"""
+    game = happy_game()
+    game.scenes['d2'] = (synth_advance_frame('trust_story'), dialogue_variant('2'))
+    game.scenes['d3'] = (synth_advance_frame('trust_story'), dialogue_variant('3'))
+    game.scenes['d4'] = (synth_advance_frame('trust_story'), dialogue_variant('4'))
+    game.scenes['blackhole'] = (black_frame(), {'ocr_texts': []})
+    game.transitions['dialogue'] = [(rect_around(1746, 77, 15), 'blackhole')]
+    game.timed['blackhole'] = (0.4, 'd2')
+    game.add_transition('d2', rect_around(1746, 77, 15), 'blackhole2')
+    game.scenes['blackhole2'] = (black_frame(), {'ocr_texts': []})
+    game.timed['blackhole2'] = (0.4, 'd3')
+    game.add_transition('d3', rect_around(1746, 77, 15), 'blackhole3')
+    game.scenes['blackhole3'] = (black_frame(), {'ocr_texts': []})
+    game.timed['blackhole3'] = (0.4, 'd4')
+    game.add_transition('d4', rect_around(1746, 77, 15), 'blackhole4')
+    game.scenes['blackhole4'] = (black_frame(), {'ocr_texts': []})
+    game.timed['blackhole4'] = (0.4, 'd4')
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.UNACKNOWLEDGED_CLICK
+    assert len(game.holds) == 4
+
+
+def test_missing_hold_port_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = happy_game()
+    monkeypatch.setattr(trust_task_module, 'label_has_arrows', lambda *args: FocusState.ARROWS)
+    monkeypatch.setattr(trust_task_module, 'can_click_interact', lambda *args: True)
+    ports = game.ports()
+    object.__setattr__(ports, 'hold', None)
+    runner = TrustTaskRunner(
+        ports, make_store(tmp_path), run_id='trust-test',
+        config=QuestConfig(poll_s=0.1, loading_timeout_s=3.0), navigate=fake_navigate(),
+    )
+    result = runner.run(REMIEL)
+    assert result.status is ReasonCode.INPUT_FAILED
+    assert (1746, 77) not in game.clicks
+    assert (1150, 676) not in game.clicks
+
+
+def notice_after_world_game() -> ScriptedGame:
+    """跳过确认后：世界 → 通知弹窗 → 点掉 → 继续领奖。"""
+    game = happy_game()
+    game.scenes['world2'] = (black_frame(), trust_ocr('banner_A656.json'))
+    game.transitions['skip'] = [(rect_around(1150, 676, 18), 'loadingx')]
+    game.scenes['loadingx'] = (black_frame(), {'ocr_texts': []})
+    game.timed['loadingx'] = (0.5, 'world2')
+    game.timed['world2'] = (0.4, 'notice')
+    game.add_transition('notice', rect_around(982, 665, 30), 'world')
+    return game
+
+
+def test_notice_after_world_closed_once_then_rewards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = notice_after_world_game()
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.COMPLETED
+    assert game.clicks.count((982, 665)) == 1
+
+
+def test_notice_still_present_after_click_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = notice_after_world_game()
+    game.transitions['notice'] = []
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.UNACKNOWLEDGED_CLICK
+    assert game.clicks.count((982, 665)) == 1
+    assert (1417, 901) not in game.clicks
+
+
+def test_notice_at_rewards_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """resume 直接落在通知弹窗上：点掉后继续领奖流程。"""
+    game = notice_after_world_game()
+    game.scene = 'notice'
+    store = make_store(tmp_path)
+    store.mark_pending(REMIEL.character_id, REMIEL.trust_task.event_id, REMIEL.trust_task.title_texts[0])
+    store.mark_in_progress(REMIEL.character_id, REMIEL.trust_task.event_id)
+    store.checkpoint(REMIEL.character_id, REMIEL.trust_task.event_id, 'skipped', True, True)
+    monkeypatch.setattr(trust_task_module, 'label_has_arrows', lambda *args: FocusState.ARROWS)
+    monkeypatch.setattr(trust_task_module, 'can_click_interact', lambda *args: True)
+    runner = TrustTaskRunner(
+        game.ports(), store, run_id='trust-test',
+        config=QuestConfig(poll_s=0.1, loading_timeout_s=3.0), navigate=fake_navigate(),
+    )
+    result = runner.run(REMIEL)
+    assert game.clicks.count((982, 665)) == 1
+    assert result.status in (ReasonCode.COMPLETED, ReasonCode.PENDING_VERIFY)
+    assert (1718, 709) not in game.clicks
