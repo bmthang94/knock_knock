@@ -180,6 +180,7 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 | 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; Nangong `nangong_tycoon` đã xong main quest qua plugin và được owner xác nhận `[已办]大富翁南宫羽` / `委托已完成` ở MESSAGE tab sau reset. Type A Trust-rank của Remiel (`[信赖]传奇的日常`) đã được owner chạy tay và capture một lần 2026-12-06, nhưng plugin chưa implement. Còn thiếu: finalize progress Nangong trong plugin, Lucia live, Trust-rank/smiley trong plugin, Type A trong plugin, ngắt có chủ đích, servo sign, nav_blocked_memory. |
 | 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
 | 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
+| 12 | [Nhiệm vụ Trust trong lịch](./phase-12-trust-schedule-task.md) | Todo (design only; offline-first; live test target: Remiel `[信赖]过去的过去`) |
 
 Phase 2b (Nangong Yu feather-sun profile) done offline; see plans/reports/phase-02b-feather-sun-profile.md
 
