@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "character_id": "remiel",
+  "event_id": "remiel_trust_past_of_past",
+  "contact_names": [
+    {
+      "text": "蕾米埃尔",
+      "source": "observed",
+      "origin": "live 2026-12-04..05, knock knock contact list OCR"
+    }
+  ],
+  "full_names": [
+    {
+      "text": "蕾米埃尔·丹",
+      "source": "observed",
+      "origin": "live 2026-12-04, invite and exit confirm dialogs"
+    }
+  ],
+  "card_title": "过去的过去",
+  "meet_tracker_anchors": [
+    "和蕾米埃尔对话"
+  ],
+  "arrival_intertitles": [],
+  "steps": [],
+  "exit_confirm_patterns": [
+    "是否结束与<name>的同行邀约？"
+  ],
+  "trust_task": {
+    "event_id": "trust_remiel_past_of_past",
+    "title_texts": [
+      "过去的过去"
+    ],
+    "objective_name_texts": [
+      "蕾米埃尔"
+    ]
+  },
+  "notes": "Trust 日程任务专用最小档案；不是邀约同行任务，steps 为空。"
+}

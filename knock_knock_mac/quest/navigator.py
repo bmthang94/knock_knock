@@ -130,6 +130,7 @@ class NavConfig:
     use_route_dots: bool = False
     use_blocked_memory: bool = False
     use_camera_face: bool = False
+    allowed_world_screens: tuple[QuestScreen, ...] = (QuestScreen.WORLD_COMPANION,)
     face_before_interact: bool = True
     face_tolerance_deg: float = FACING_TOL_DEG
     face_turn_hold: float = 0.08
@@ -409,7 +410,7 @@ class Navigator:
                 raise _Stop(NavStatus.UNSAFE_SCREEN, 'no_frame')
             obs = self.sensors.observe(frame)
             screen, _ = classify(obs)
-            if screen is QuestScreen.WORLD_COMPANION:
+            if screen in self.cfg.allowed_world_screens:
                 return _Look(frame, obs, screen)
             last = _Look(frame, obs, screen)
             last_screen = screen

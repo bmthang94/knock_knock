@@ -63,6 +63,11 @@ class ReasonCode(str, Enum):
     PROFILE_INVALID = 'profile_invalid'
     IMPORTED_PROFILE = 'imported_profile'
     LIST_TRUNCATED = 'list_truncated'
+    TRUST_TASK_NONE = 'trust_task_none'
+    TRUST_TASK_AMBIGUOUS = 'trust_task_ambiguous'
+    SCHEDULE_NOT_REACHED = 'schedule_not_reached'
+    SKIP_NOT_CONFIRMED = 'skip_not_confirmed'
+    REWARD_LABEL_MISMATCH = 'reward_label_mismatch'
 
 
 class ReasonGroup(str, Enum):
@@ -133,6 +138,11 @@ REASON_GROUPS: dict[ReasonCode, ReasonGroup] = {
     ReasonCode.PROFILE_INVALID: ReasonGroup.OUTCOME,
     ReasonCode.IMPORTED_PROFILE: ReasonGroup.OUTCOME,
     ReasonCode.LIST_TRUNCATED: ReasonGroup.OUTCOME,
+    ReasonCode.TRUST_TASK_NONE: ReasonGroup.OUTCOME,
+    ReasonCode.TRUST_TASK_AMBIGUOUS: ReasonGroup.STOP_FOR_HUMAN,
+    ReasonCode.SCHEDULE_NOT_REACHED: ReasonGroup.STOP_FOR_HUMAN,
+    ReasonCode.SKIP_NOT_CONFIRMED: ReasonGroup.STOP_FOR_HUMAN,
+    ReasonCode.REWARD_LABEL_MISMATCH: ReasonGroup.OUTCOME,
 }
 
 RESERVED_REASONS: frozenset[ReasonCode] = frozenset({

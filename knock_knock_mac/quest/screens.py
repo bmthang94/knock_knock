@@ -249,8 +249,8 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
 
     contact_header = any('knockknock' in normalize(item.text) for item in items)
     card_anchors = (
-        _has_right_anchor(items, '赴约对象')
-        and _has_right_anchor(items, '开始邀约同行')
+        (_has_right_anchor(items, '赴约对象') and _has_right_anchor(items, '开始邀约同行'))
+        or (_has_right_anchor(items, '邀约') and _has_right_anchor(items, '密友同行'))
     )
     contact_list = contact_header
     card = contact_header and card_anchors

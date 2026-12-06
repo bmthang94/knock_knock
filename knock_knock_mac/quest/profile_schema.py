@@ -21,10 +21,11 @@ _CODE_RE = re.compile(r'(?i)(?:\bimport\s+|(?:eval|exec)\s*\(|subprocess|os\.|sy
 _PROFILE_KEYS = frozenset({
     'schema_version', 'character_id', 'event_id', 'contact_names', 'full_names',
     'card_title', 'meet_tracker_anchors', 'arrival_intertitles', 'steps',
-    'exit_confirm_patterns', 'notes',
+    'exit_confirm_patterns', 'notes', 'trust_task',
 })
 _NAME_KEYS = frozenset({'text', 'source', 'origin'})
 _STEP_KEYS = frozenset({'step_id', 'kind', 'prompt_anchors', 'answers', 'notes'})
+_TRUST_TASK_KEYS = frozenset({'event_id', 'title_texts', 'objective_name_texts', 'reward_labels'})
 _ANSWER_KEYS = frozenset({'text', 'preferred', 'source', 'origin'})
 _SOURCES = frozenset({'observed', 'guide', 'imported', 'unknown'})
 _STEP_KINDS = frozenset({'choice', 'single', 'advance'})
@@ -164,7 +165,7 @@ def validate_profile_data(data: Any) -> None:
         _fail('$', '根必须是对象')
     _check_depth(data, 1, '$')
     _check_numbers(data, '')
-    _check_keys(data, _PROFILE_KEYS, _PROFILE_KEYS - {'notes'}, '$')
+    _check_keys(data, _PROFILE_KEYS, _PROFILE_KEYS - {'notes', 'trust_task'}, '$')
 
     version = data['schema_version']
     if isinstance(version, bool) or not isinstance(version, int) or version != SCHEMA_VERSION:
@@ -200,5 +201,15 @@ def validate_profile_data(data: Any) -> None:
     for index, pattern in enumerate(patterns):
         if pattern.count('<name>') != 1:
             _fail(f'exit_confirm_patterns[{index}]', '必须恰好一个 <name>')
+    if 'trust_task' in data:
+        task = data['trust_task']
+        if not isinstance(task, dict):
+            _fail('trust_task', '必须是对象')
+        _check_keys(task, _TRUST_TASK_KEYS, frozenset({'event_id', 'title_texts', 'objective_name_texts'}), 'trust_task')
+        _check_id(task['event_id'], 'trust_task.event_id')
+        _check_string_list(task['title_texts'], 'trust_task.title_texts', allow_empty=False)
+        _check_string_list(task['objective_name_texts'], 'trust_task.objective_name_texts', allow_empty=False)
+        if 'reward_labels' in task:
+            _check_string_list(task['reward_labels'], 'trust_task.reward_labels')
     if 'notes' in data:
         _check_string(data['notes'], 'notes')

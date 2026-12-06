@@ -147,5 +147,17 @@
   "exit_confirm_patterns": [
     "是否结束与<name>的同行邀约？"
   ],
-  "notes": "Type B 同行卡。答案来自 2026-12-04 手动流程；NPC 提示未记录，prompt_anchors 暂等于答案文本。到达旁白来自 2026-12-05 插件实拍。「你贏了」是「你赢了」的 OCR 繁体变体。信赖 toast 未观察到。"
+  "notes": "Type B 同行卡。答案来自 2026-12-04 手动流程；NPC 提示未记录，prompt_anchors 暂等于答案文本。到达旁白来自 2026-12-05 插件实拍。「你贏了」是「你赢了」的 OCR 繁体变体。信赖 toast 未观察到。",
+  "trust_task": {
+    "event_id": "trust_remiel_legend_daily",
+    "title_texts": [
+      "传奇的日常"
+    ],
+    "objective_name_texts": [
+      "蕾米埃尔"
+    ],
+    "reward_labels": [
+      "友好"
+    ]
+  }
 }

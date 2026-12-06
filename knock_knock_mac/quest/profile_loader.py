@@ -8,7 +8,7 @@ from typing import Any
 from ..trust.textnorm import normalize
 from .errors import ReasonCode
 from .profile_schema import MAX_PROFILE_READ_BYTES, ProfileValidationError, validate_profile_data
-from .profiles import QuestAnswer, QuestContactName, QuestProfile, QuestSource, QuestStep, QuestStepKind
+from .profiles import QuestAnswer, QuestContactName, QuestProfile, QuestSource, QuestStep, QuestStepKind, TrustTaskSpec
 
 
 class ProfileInvalid(ValueError):
@@ -106,6 +106,12 @@ def profile_from_data(data: dict[str, Any]) -> QuestProfile:
         steps=tuple(steps),
         exit_confirm_patterns=tuple(data['exit_confirm_patterns']),
         notes=data.get('notes', ''),
+        trust_task=None if 'trust_task' not in data else TrustTaskSpec(
+            event_id=data['trust_task']['event_id'],
+            title_texts=tuple(data['trust_task']['title_texts']),
+            objective_name_texts=tuple(data['trust_task']['objective_name_texts']),
+            reward_labels=tuple(data['trust_task'].get('reward_labels', [])),
+        ),
     )
 
 
@@ -143,5 +149,6 @@ def load_profile_directory(directory: Path) -> dict[str, QuestProfile]:
 
 
 def load_bundled_profiles() -> dict[str, QuestProfile]:
-    """加载插件随包携带的两个默认档案。"""
-    return load_profile_directory(Path(__file__).parent / 'profiles')
+    """加载邀约同行运行器使用的默认档案；无对话步骤的 Trust 专用档案不进入邀约扫描。"""
+    profiles = load_profile_directory(Path(__file__).parent / 'profiles')
+    return {event_id: profile for event_id, profile in profiles.items() if profile.steps}

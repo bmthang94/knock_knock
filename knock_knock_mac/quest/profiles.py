@@ -52,6 +52,16 @@ class QuestStep:
 
 
 @dataclass(frozen=True)
+class TrustTaskSpec:
+    """一个 Trust 日程任务的静态数据。"""
+
+    event_id: str
+    title_texts: tuple[str, ...]
+    objective_name_texts: tuple[str, ...]
+    reward_labels: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class QuestProfile:
     """一个同伴任务的全部静态数据。"""
 
@@ -65,6 +75,7 @@ class QuestProfile:
     steps: tuple[QuestStep, ...]
     exit_confirm_patterns: tuple[str, ...]
     notes: str = ''
+    trust_task: TrustTaskSpec | None = None
 
     @property
     def contact_name_texts(self) -> tuple[str, ...]:

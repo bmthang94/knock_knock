@@ -186,6 +186,15 @@ class KnockKnockConfig(ApplicationConfig):
         self.update('quest_dry_run', bool(new_value))
 
     @property
+    def trust_task_enabled(self) -> bool:
+        """是否启用 Trust 日程任务执行器；只读配置文件，无界面卡片。"""
+        return bool(self.get('trust_task_enabled', False))
+
+    @trust_task_enabled.setter
+    def trust_task_enabled(self, new_value: bool) -> None:
+        self.update('trust_task_enabled', bool(new_value))
+
+    @property
     def quest_perception_probe(self) -> bool:
         """同行感知探针（只在配置文件里改，不进设置页）：只截屏/测量最多 5 分钟，绝不输入。"""
         return bool(self.get('quest_perception_probe', False))
