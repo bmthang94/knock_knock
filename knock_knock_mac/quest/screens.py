@@ -31,6 +31,7 @@ class QuestScreen(str, Enum):
     STORY_SKIP_CONFIRM = 'story_skip_confirm'
     TRUST_REWARDS = 'trust_rewards'
     REWARD_POPUP = 'reward_popup'
+    NOTICE_POPUP = 'notice_popup'
     UNKNOWN = 'unknown'
 
 
@@ -241,6 +242,48 @@ def reward_row_claimable(frame: object, row_y: int) -> bool:
     return int(yellow) >= 250 and int(dark) >= 5000
 
 
+
+def notice_body_text(items: tuple[OcrItem, ...]) -> str | None:
+    """通知弹窗正文：模态带里居中长句（y 450-620，宽 >= 200），无则 None。"""
+    candidates = [
+        item for item in items
+        if 430 <= item.y <= 620 and 800 <= item.x <= 1120 and len(item.text) >= 10
+        and '信赖' not in item.text and not item.text.lstrip().startswith(('[', '【', '「', '『'))
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: len(item.text)).text
+
+
+def notice_confirm_visible(frame: object) -> bool:
+    """通知弹窗唯一「确认」按钮的画面证据：实测按钮区 (920,620)-(1030,710) 有足量白色文字像素。"""
+    import cv2
+
+    shape = getattr(frame, 'shape', None)
+    if shape is None or len(shape) != 3:
+        return False
+    crop = frame[620:710, 920:1030]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    bright = ((hsv[:, :, 1] < 90) & (hsv[:, :, 2] > 150)).sum()
+    return int(bright) >= 100
+
+
+def held_skip_visible(items: tuple[OcrItem, ...], frame: object = None) -> bool:
+    """右上角长按中的「跳过」 pill：OCR 读到 跳过 文本（x >= 1600, y <= 160）。"""
+    return any(
+        contains(item.text, '跳过') and item.x >= 1600 and item.y <= 160
+        for item in items
+    )
+
+
+def story_menu_visible(items: tuple[OcrItem, ...]) -> bool:
+    """右上角常态「菜单」 pill：OCR 读到 菜单 文本（x >= 1600, y <= 200）。"""
+    return any(
+        contains(item.text, '菜单') and item.x >= 1600 and item.y <= 200
+        for item in items
+    )
+
+
 def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays]:
     """分类一帧。toast 是覆盖层，不参与互斥画面判断。"""
     items = observation.items
@@ -301,6 +344,18 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
         and any(900 <= item.x <= 1060 and 730 <= item.y <= 830 and contains(item.text, '确认') for item in items)
         and not any(contains(item.text, '信赖奖励') for item in items)
     )
+    notice_body = notice_body_text(items)
+    notice_popup = (
+        notice_body is not None
+        and observation.continue_arrow is None
+        and not contact_header
+        and not card_anchors
+        and not story_skip_confirm
+        and not reward_popup
+        and not any(contains(item.text, '取消') for item in items)
+        and not any(contains(item.text, '是否') for item in items)
+        and not any(880 <= item.x <= 1040 and 340 <= item.y <= 440 and contains(item.text, '获得') for item in items)
+    )
 
     has_choice_rows = bool(observation.option_icon_rows)
     valid_choice = has_choice_rows and choice_rows_valid(observation)
@@ -329,7 +384,7 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
 
     contactish = contact_list or card_anchors
     dialogish = valid_choice or intertitle or dialogue
-    trustish = pause_menu or schedule_list or map_goto or story_skip_confirm or trust_rewards or reward_popup
+    trustish = pause_menu or schedule_list or map_goto or story_skip_confirm or trust_rewards or reward_popup or notice_popup
     if loading and (contactish or dialogish or invite_confirm or exit_confirm or exit_panel or trustish):
         return QuestScreen.UNKNOWN, overlays
     if contactish and (dialogish or exit_panel or trustish):
@@ -341,7 +396,7 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
     if card_anchors and not contact_header and not (invite_confirm or loading):
         return QuestScreen.UNKNOWN, overlays
 
-    trust_screens = sum((pause_menu, schedule_list, map_goto, story_skip_confirm, trust_rewards, reward_popup))
+    trust_screens = sum((pause_menu, schedule_list, map_goto, story_skip_confirm, trust_rewards, reward_popup, notice_popup))
     if trust_screens > 1 or (trustish and (dialogish or invite_confirm or exit_confirm or exit_panel)):
         return QuestScreen.UNKNOWN, overlays
 
@@ -363,6 +418,8 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
         return QuestScreen.TRUST_REWARDS, overlays
     if reward_popup:
         return QuestScreen.REWARD_POPUP, overlays
+    if notice_popup:
+        return QuestScreen.NOTICE_POPUP, overlays
     if exit_panel:
         return QuestScreen.EXIT_PANEL, overlays
     if card:

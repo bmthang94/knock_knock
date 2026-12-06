@@ -213,3 +213,73 @@ def test_accepted_trust_ui_coordinates_and_no_unresolved_card_constant() -> None
     assert REWARD_CLAIM_Y_OFFSET == 98
     assert REWARD_POPUP_CONFIRM == (978, 776)
     assert TRUST_REWARDS_CLOSE == (1474, 176)
+
+
+# ---------------------------------------------------------------- NOTICE_POPUP / skip pill (video 2026-12-06)
+
+
+def test_notice_popup_classified_from_video_ocr() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+
+    observation = build_observation(None, trust_ocr('notice_popup_video55.json'))
+    assert classify(observation)[0] is QuestScreen.NOTICE_POPUP
+
+
+def test_notice_body_text_exposed() -> None:
+    from knock_knock_mac.quest.screens import notice_body_text
+    from knock_knock_mac.quest.observer import build_observation
+
+    observation = build_observation(None, trust_ocr('notice_popup_video55.json'))
+    body = notice_body_text(observation.items)
+    assert body is not None and '宣传' in body
+
+
+def test_skip_modal_and_reward_popup_are_not_notice() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+
+    for fixture in ('skip_modal_A646.json', 'popup_A689.json'):
+        observation = build_observation(None, trust_ocr(fixture))
+        assert classify(observation)[0] is not QuestScreen.NOTICE_POPUP, fixture
+
+
+def test_notice_is_not_other_interactive_screens() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+
+    observation = build_observation(None, trust_ocr('notice_popup_video55.json'))
+    screen = classify(observation)[0]
+    assert screen not in (
+        QuestScreen.CARD, QuestScreen.CONTACT_LIST, QuestScreen.DIALOGUE,
+        QuestScreen.CHOICE, QuestScreen.REWARD_POPUP, QuestScreen.STORY_SKIP_CONFIRM,
+    )
+
+
+def test_existing_screens_are_not_notice() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+
+    for fixture in ('contacts_B150.json', 'contacts_B186.json', 'schedule_A576.json', 'map_A591.json', 'rewards_A686.json', 'banner_A656.json'):
+        observation = build_observation(None, trust_ocr(fixture))
+        assert classify(observation)[0] is not QuestScreen.NOTICE_POPUP, fixture
+
+
+def test_held_skip_visible_from_video_ocr() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+    from knock_knock_mac.quest.screens import held_skip_visible, story_menu_visible
+
+    held = build_observation(None, trust_ocr('skip_held_video43.json'))
+    assert held_skip_visible(held.items) is True
+    assert held_skip_visible(()) is False
+    # A646 modal OCR 里右上角没有 跳过 pill
+    modal = build_observation(None, trust_ocr('skip_modal_A646.json'))
+    assert held_skip_visible(modal.items) is False
+    # story_menu_visible：无 菜单 文本时为 False
+    assert story_menu_visible(modal.items) is False
+
+
+def test_notice_confirm_visible_frame_check() -> None:
+    import numpy as np
+    from knock_knock_mac.quest.screens import notice_confirm_visible
+
+    img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    assert notice_confirm_visible(img) is False
+    img[630:700, 940:1010] = (240, 240, 240)
+    assert notice_confirm_visible(img) is True
