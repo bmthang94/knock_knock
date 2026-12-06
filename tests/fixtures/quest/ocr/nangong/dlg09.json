@@ -1,0 +1,72 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "局促的业务员",
+   "x": 882,
+   "y": 732,
+   "width": 153,
+   "height": 34
+  },
+  {
+   "text": "完全没有预警！陈师傅是老师傅，",
+   "x": 411,
+   "y": 846,
+   "width": 461,
+   "height": 40
+  },
+  {
+   "text": "手艺都是靠经验，据说连完整的工艺图纸都",
+   "x": 890,
+   "y": 846,
+   "width": 619,
+   "height": 39
+  },
+  {
+   "text": "没有留下。新来的工匠试了几次，",
+   "x": 409,
+   "y": 891,
+   "width": 467,
+   "height": 46
+  },
+  {
+   "text": "织出来的完全达不到效果。",
+   "x": 892,
+   "y": 893,
+   "width": 372,
+   "height": 41
+  },
+  {
+   "text": "》>",
+   "x": 1524,
+   "y": 960,
+   "width": 39,
+   "height": 36
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9999
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg09_analyze.json"
+}

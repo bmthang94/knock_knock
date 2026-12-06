@@ -1,0 +1,41 @@
+{
+ "ocr_texts": [
+  {
+   "text": "绿开站",
+   "x": 1636,
+   "y": 352,
+   "width": 61,
+   "height": 21
+  },
+  {
+   "text": "是什么?",
+   "x": 1427,
+   "y": 642,
+   "width": 96,
+   "height": 37
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "为了避免这种情况再发生，可靠的阿铃要提醒我，",
+   "x": 473,
+   "y": 867,
+   "width": 703,
+   "height": 43
+  },
+  {
+   "text": "今晚的目标是",
+   "x": 1168,
+   "y": 869,
+   "width": 212,
+   "height": 40
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg06_analyze.json"
+}

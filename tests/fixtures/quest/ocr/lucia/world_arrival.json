@@ -1,0 +1,20 @@
+{
+ "ocr_texts": [
+  {
+   "text": "和卢西娅在澄辉坪随便观门口见面了",
+   "x": 701,
+   "y": 507,
+   "width": 515,
+   "height": 40
+  },
+  {
+   "text": "》",
+   "x": 938,
+   "y": 576,
+   "width": 39,
+   "height": 36
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/world_arrival_analyze.json"
+}

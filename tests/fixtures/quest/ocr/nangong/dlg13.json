@@ -1,0 +1,44 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 82,
+   "height": 37
+  },
+  {
+   "text": "偶然听说过。这位陈师傅…好像有个特别疼爱的小孙女？",
+   "x": 557,
+   "y": 869,
+   "width": 796,
+   "height": 40
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9998
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg13_analyze.json"
+}

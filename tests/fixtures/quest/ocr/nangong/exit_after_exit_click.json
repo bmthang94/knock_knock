@@ -1,0 +1,93 @@
+{
+ "ocr_texts": [
+  {
+   "text": "邀约同行",
+   "x": 614,
+   "y": 258,
+   "width": 144,
+   "height": 50
+  },
+  {
+   "text": "X",
+   "x": 1248,
+   "y": 271,
+   "width": 56,
+   "height": 56
+  },
+  {
+   "text": "ACCOMPANYLOG",
+   "x": 625,
+   "y": 311,
+   "width": 153,
+   "height": 30
+  },
+  {
+   "text": "一同度过同行于新艾利都的时光吧。",
+   "x": 763,
+   "y": 457,
+   "width": 378,
+   "height": 33
+  },
+  {
+   "text": "0",
+   "x": 1233,
+   "y": 455,
+   "width": 32,
+   "height": 35
+  },
+  {
+   "text": "代理人是否跟随",
+   "x": 796,
+   "y": 559,
+   "width": 178,
+   "height": 34
+  },
+  {
+   "text": "OFF",
+   "x": 1065,
+   "y": 556,
+   "width": 47,
+   "height": 37
+  },
+  {
+   "text": "当前无法切换跟随状态",
+   "x": 834,
+   "y": 623,
+   "width": 253,
+   "height": 34
+  },
+  {
+   "text": "退出同行",
+   "x": 921,
+   "y": 711,
+   "width": 122,
+   "height": 39
+  },
+  {
+   "text": "TOGETHER",
+   "x": 917,
+   "y": 812,
+   "width": 87,
+   "height": 18
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 78,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.7782
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/exit/after_exit_click_analyze.json"
+}

@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "character_id": "nangong_yu",
+  "event_id": "nangong_tycoon",
+  "contact_names": [
+    {
+      "text": "南宫羽",
+      "source": "observed",
+      "origin": "contacts card fixture 2026-12-03"
+    }
+  ],
+  "full_names": [
+    {
+      "text": "南宫羽",
+      "source": "observed",
+      "origin": "text-only observation 2026-12-03"
+    }
+  ],
+  "card_title": "大富翁南宫羽",
+  "meet_tracker_anchors": [
+    "和南宫羽在光映广场见面"
+  ],
+  "arrival_intertitles": [],
+  "steps": [
+    {
+      "step_id": "opening_plan",
+      "kind": "single",
+      "prompt_anchors": [
+        "今天有什么计划？"
+      ],
+      "answers": [
+        {
+          "text": "今天有什么计划？",
+          "preferred": true,
+          "source": "observed",
+          "origin": "text-only, no fixture"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "opening_depart",
+      "kind": "single",
+      "prompt_anchors": [
+        "那就出发吧"
+      ],
+      "answers": [
+        {
+          "text": "那就出发吧",
+          "preferred": true,
+          "source": "observed",
+          "origin": "text-only, no fixture"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "partner_answer",
+      "kind": "choice",
+      "prompt_anchors": [
+        "合伙人?"
+      ],
+      "answers": [
+        {
+          "text": "合伙人?",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "exchange_answer",
+      "kind": "choice",
+      "prompt_anchors": [
+        "南宫想用这个换取协助?"
+      ],
+      "answers": [
+        {
+          "text": "南宫想用这个换取协助?",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "often_answer",
+      "kind": "choice",
+      "prompt_anchors": [
+        "南宫经常做这种事？"
+      ],
+      "answers": [
+        {
+          "text": "南宫经常做这种事？",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": ""
+    }
+  ],
+  "exit_confirm_patterns": [
+    "是否结束与<name>的同行邀约？"
+  ],
+  "notes": "开场两个答案只有文字观察，没有已遮罩图像或 OCR fixture"
+}

@@ -1,0 +1,11 @@
+n,kind,h,b,phi,joy_x2,joy_y2,shift_orig_dx,shift_orig_dy,d_px,theta_move,h_est,h_err,status,ambiguous,note,moved,char_dx,char_dy,kind_norm,crop_pre,crop_post
+1,chính,288,37.593088,109.593088,305.632167,805.827033,-0.097,-0.077,0.1237,,,,không đi,False,xung đã gửi trước khi script crash vì thiếu shift_mag_orig; đo lại offline,False,0.097,0.077,primary,block_probe_log_01_pre.png,block_probe_log_01_post.png
+2,thử lại,288,36.616752,108.616752,305.185991,804.538912,0.000395,0.005993,0.006006,,,,đo mơ hồ không đi,True,,False,-0.000395,-0.005993,retry,block_probe_log_02_pre.png,block_probe_log_02_post.png
+3,né trái,290.333465,38.58916,-161.744305,406.060656,854.97344,0.056349,0.048489,0.074339,,,,né bị chặn,False,,False,-0.056349,-0.048489,sweep,block_probe_log_03_pre.png,block_probe_log_03_post.png
+4,F,292,38.031743,106.031743,304.111293,801.09359,-11.164761,10.457868,15.297676,43.127536,-62.904207,5.095793,đã đi,False,,True,11.164761,-10.457868,forward_after_sweep,block_probe_log_04_pre.png,block_probe_log_04_post.png
+5,chính,304.333093,35.134193,90.801101,301.00782,780.118511,-0.110817,-0.039932,0.117792,,,,không đi,False,,False,0.110817,0.039932,primary,block_probe_log_05_pre.png,block_probe_log_05_post.png
+6,thử lại,304.333093,39.289407,94.956314,301.299131,785.911693,-5.408272,4.837065,7.255798,41.808898,-53.147416,2.519492,đã đi,False,input xung trước có thể bị bỏ qua,True,5.408272,-4.837065,retry,block_probe_log_06_pre.png,block_probe_log_06_post.png
+7,chính,310.833211,41.121475,90.288264,301.001013,779.402491,-0.094291,-0.037118,0.101333,,,,không đi,False,,False,0.094291,0.037118,primary,block_probe_log_07_pre.png,block_probe_log_07_post.png
+8,thử lại,310.666535,40.07289,89.406355,301.004294,778.17113,-0.098485,-0.004151,0.098572,,,,không đi,False,,False,0.098485,0.004151,retry,block_probe_log_08_pre.png,block_probe_log_08_post.png
+9,né trái,310.333228,44.01224,-176.320988,386.13334,858.835135,0.214175,0.028691,0.216088,,,,né bị chặn,True,,False,-0.214175,-0.028691,sweep,block_probe_log_09_pre.png,block_probe_log_09_post.png
+10,F,310.333228,41.248271,90.915043,301.010202,780.277587,-0.159247,-0.022087,0.160771,,,,không đi,False,,False,0.159247,0.022087,forward_after_sweep,block_probe_log_10_pre.png,block_probe_log_10_post.png

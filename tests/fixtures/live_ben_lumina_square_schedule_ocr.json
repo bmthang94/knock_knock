@@ -1,0 +1,16 @@
+{
+  "source": "OCR excerpt from PlayCover .od-test/evidence/ben_schedule_handoff_20261203_111214.png, user opened Schedule, OD read-only capture, 2026-12-03 11:12 ICT",
+  "screen": "live_hud_schedule_view",
+  "size": [1920, 1080],
+  "ocr": [
+    {"text": "推送", "x": 1116, "y": 63},
+    {"text": "情报板", "x": 1401, "y": 63},
+    {"text": "日程", "x": 1687, "y": 64},
+    {"text": "猫与狗与邦布与熊", "x": 231, "y": 294},
+    {"text": "[活动]戏梦不知归处·序幕", "x": 1251, "y": 357},
+    {"text": "和本在光映广场的「观景看台』见面", "x": 365, "y": 457},
+    {"text": "[信赖]猫与狗与邦布与熊", "x": 1236, "y": 467},
+    {"text": "在约定的时间前往「观景看台」，与本见面吧。", "x": 355, "y": 557},
+    {"text": "停止追踪", "x": 466, "y": 904}
+  ]
+}

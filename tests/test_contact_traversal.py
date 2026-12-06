@@ -22,6 +22,7 @@ class TraversalTest(unittest.TestCase):
         app = object.__new__(ns['Traversal'])
         app.ctx = SimpleNamespace(run_context=SimpleNamespace(is_context_running=True))
         app._homing_steps = 0
+        app._trust_profile = None
         app.round_wait = lambda *a, **k: 'paused'
         app.round_fail = lambda *a, **k: 'failed'
         app.config = SimpleNamespace(max_invite_attempts=20, daily_invite_limit=20)

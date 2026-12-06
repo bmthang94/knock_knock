@@ -1,0 +1,65 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "别介意称呼嘛，店长。那么，",
+   "x": 412,
+   "y": 842,
+   "width": 436,
+   "height": 46
+  },
+  {
+   "text": "直接说正题吧。你之前在通讯里提到的「那个问",
+   "x": 827,
+   "y": 846,
+   "width": 677,
+   "height": 39
+  },
+  {
+   "text": "题」，现在进展到什么阶·",
+   "x": 409,
+   "y": 887,
+   "width": 380,
+   "height": 55
+  },
+  {
+   "text": "》",
+   "x": 1524,
+   "y": 960,
+   "width": 39,
+   "height": 36
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9999
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg04_choice_partner_analyze.json"
+}

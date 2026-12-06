@@ -1,0 +1,42 @@
+{
+  "marker_avatar_up_arrow_ground_crop.png": {
+    "label": "arrow_up",
+    "note": "紫色头像环右下有清楚的白色上箭头，路线虚线通向贴边头像。"
+  },
+  "marker_elev_alley_2p1m.png": {
+    "label": "no_arrow",
+    "note": "紫色头像环清楚，右下没有白色箭头。"
+  },
+  "marker_elev_alley_2p1m_am.png": {
+    "label": "no_arrow",
+    "note": "头像环被玩家箭头部分遮挡但仍可见，右下没有白色箭头。"
+  },
+  "marker_elev_alley_no_dist.png": {
+    "label": "no_arrow",
+    "note": "紫色头像环清楚，右下没有白色箭头。"
+  },
+  "marker_elev_arrived_1p5m.png": {
+    "label": "no_arrow",
+    "note": "紫色头像环清楚，右下没有白色箭头。"
+  },
+  "marker_elev_arrived_1p5m_am.png": {
+    "label": "unsure",
+    "note": "头像可见但紫色环太暗且被遮挡，不能按紫色环规则确定。"
+  },
+  "marker_elev_coffee_shop_front.png": {
+    "label": "arrow_up",
+    "note": "紫色头像环清楚，右下角白色上箭头可见。"
+  },
+  "marker_elev_guangying_near_npc.png": {
+    "label": "unsure",
+    "note": "玩家箭头与头像/其他图标重叠，无法确认紫色头像环。"
+  },
+  "marker_elev_path_16m.png": {
+    "label": "unsure",
+    "note": "右下有类似箭头的白色形状，但紫色环太暗且目标贴边，不能确定。"
+  },
+  "marker_elev_stairwell_3p2m.png": {
+    "label": "unsure",
+    "note": "目标在裁剪下边缘且过曝/残缺，不能确定是否箭头。"
+  }
+}

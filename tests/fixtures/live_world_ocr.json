@@ -1,0 +1,40 @@
+{
+ "source": "real PlayCover frame via OD ZPcController screenshot + OD OCR (2026-11-27 23:06, UID not included)",
+ "screen": "normal world, knock knock closed",
+ "size": [
+  1920,
+  1080
+ ],
+ "ocr": [
+  {
+   "text": "NEW!",
+   "x": 108,
+   "y": 42
+  },
+  {
+   "text": "星期天",
+   "x": 282,
+   "y": 78
+  },
+  {
+   "text": "NE",
+   "x": 145,
+   "y": 91
+  },
+  {
+   "text": "PM New Eridu",
+   "x": 288,
+   "y": 112
+  },
+  {
+   "text": "前往回流区继续调查",
+   "x": 218,
+   "y": 187
+  },
+  {
+   "text": "【点击】继续剧情",
+   "x": 197,
+   "y": 222
+  }
+ ]
+}

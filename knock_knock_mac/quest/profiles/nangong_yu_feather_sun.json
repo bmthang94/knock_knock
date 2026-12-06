@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "character_id": "nangong_yu",
+  "event_id": "nangong_feather_sun",
+  "contact_names": [
+    {
+      "text": "南宫羽",
+      "source": "observed",
+      "origin": "live 2026-12-04, frame d00"
+    }
+  ],
+  "full_names": [
+    {
+      "text": "南宫羽",
+      "source": "observed",
+      "origin": "live 2026-12-04, report text-only"
+    }
+  ],
+  "card_title": "羽毛和太阳一起落下",
+  "meet_tracker_anchors": [
+    "和南宫羽在『绮梦度假村』见面",
+    "和南宫羽在『绮梦度假村」见面"
+  ],
+  "arrival_intertitles": [
+    "太阳完全沉入了海中，天边只余一抹残红。"
+  ],
+  "steps": [
+    {
+      "step_id": "opening_sunset_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "我们上去看日落吧，店长！"
+      ],
+      "answers": [
+        {
+          "text": "当心楼梯哦",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, frame d03"
+        }
+      ],
+      "notes": "第一项对话 session；另一选项未验证，未收录"
+    },
+    {
+      "step_id": "stage_light_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "说到舞台的灯光"
+      ],
+      "answers": [
+        {
+          "text": "这个时候就别想工作的事啦",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, frame d20"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    },
+    {
+      "step_id": "slowness_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "好慢呀"
+      ],
+      "answers": [
+        {
+          "text": "什么好慢？",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, frame d26"
+        }
+      ],
+      "notes": "实证选择的是第二项；另一短选项未验证，未收录"
+    },
+    {
+      "step_id": "envy_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "有点羡慕呢"
+      ],
+      "answers": [
+        {
+          "text": "大海也会有自己的烦恼",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, frame d41"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    },
+    {
+      "step_id": "futility_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "这么一想，我们是不是在做一件很徒劳的事情呀？"
+      ],
+      "answers": [
+        {
+          "text": "许多人为了那个「瞬间」而来",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, frame d52"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    },
+    {
+      "step_id": "performance_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "感觉像看了一场很长、很安静的演出。没有安可，谢幕也很干脆。"
+      ],
+      "answers": [
+        {
+          "text": "喜欢这场演出吗？",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, frame d60"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    }
+  ],
+  "exit_confirm_patterns": [
+    "是否结束与<name>的同行邀约？"
+  ],
+  "notes": "两段对话由 NPC 按剧本走开分隔；第一段只含 opening 选项。中段黑底旁白已收录为旁白锚点，但当前核心不能按画面中心推进它。信赖 toast 未观察到。另一未验证选项均未收录。"
+}

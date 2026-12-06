@@ -1,0 +1,51 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "局促的业务员",
+   "x": 882,
+   "y": 732,
+   "width": 153,
+   "height": 34
+  },
+  {
+   "text": "是这样的…我们事务所代理的一位独立设计师，下个系列的主打面料需要一种",
+   "x": 409,
+   "y": 844,
+   "width": 1102,
+   "height": 42
+  },
+  {
+   "text": "特殊的编织技法",
+   "x": 410,
+   "y": 893,
+   "width": 236,
+   "height": 41
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9996
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg05_analyze.json"
+}

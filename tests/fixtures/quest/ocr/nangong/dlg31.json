@@ -1,0 +1,51 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "在新艾利都，多得是怀才不遇和阴差阳错。信息、人脉、一点点恰到好处的善",
+   "x": 409,
+   "y": 843,
+   "width": 1100,
+   "height": 44
+  },
+  {
+   "text": "意，就是最好的润滑剂和催化剂",
+   "x": 407,
+   "y": 889,
+   "width": 464,
+   "height": 51
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9997
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg31_analyze.json"
+}

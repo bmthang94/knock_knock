@@ -1,0 +1,93 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 76,
+   "y": 29,
+   "width": 64,
+   "height": 26
+  },
+  {
+   "text": "如亚",
+   "x": 1452,
+   "y": 51,
+   "width": 267,
+   "height": 79
+  },
+  {
+   "text": "NE",
+   "x": 114,
+   "y": 67,
+   "width": 62,
+   "height": 49
+  },
+  {
+   "text": "邀约同行",
+   "x": 235,
+   "y": 61,
+   "width": 116,
+   "height": 38
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "和南宫羽在光映广场见面",
+   "x": 120,
+   "y": 172,
+   "width": 241,
+   "height": 30
+  },
+  {
+   "text": "4.2m",
+   "x": 1375,
+   "y": 640,
+   "width": 67,
+   "height": 40
+  },
+  {
+   "text": "FRONT",
+   "x": 366,
+   "y": 662,
+   "width": 30,
+   "height": 11
+  },
+  {
+   "text": "RIGHT",
+   "x": 477,
+   "y": 766,
+   "width": 10,
+   "height": 29
+  },
+  {
+   "text": "BACK",
+   "x": 368,
+   "y": 885,
+   "width": 30,
+   "height": 15
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8091
+    }
+   ]
+  }
+ ],
+ "source": "evidence_c/c2p1_chính_post_analyze.json"
+}

@@ -1,0 +1,58 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "合伙人?",
+   "x": 1428,
+   "y": 543,
+   "width": 96,
+   "height": 40
+  },
+  {
+   "text": "这次我是什么角色？",
+   "x": 1429,
+   "y": 643,
+   "width": 217,
+   "height": 34
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "我信得过的「合伙人」，带她来一起听听情况",
+   "x": 624,
+   "y": 867,
+   "width": 638,
+   "height": 46
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9999
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg03_analyze.json"
+}

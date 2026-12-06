@@ -1,0 +1,70 @@
+{
+ "source": "real PlayCover frame via OD controller + OD OCR, 2026-11-28 08:41 (Ben conversation opened read-only by the target-mode scan; UID not included)",
+ "screen": "knock knock 会话 tab, Ben DM",
+ "size": [
+  1920,
+  1080
+ ],
+ "ocr": [
+  {
+   "text": "knock knock",
+   "x": 458,
+   "y": 155
+  },
+  {
+   "text": "X",
+   "x": 1578,
+   "y": 157
+  },
+  {
+   "text": "本",
+   "x": 741,
+   "y": 277
+  },
+  {
+   "text": "店长小姐，上次托你找的那部录像带——《最佳出价》，找到了",
+   "x": 1134,
+   "y": 361
+  },
+  {
+   "text": "吗？",
+   "x": 814,
+   "y": 399
+  },
+  {
+   "text": "如果不好办的话，换一部也可以",
+   "x": 968,
+   "y": 486
+  },
+  {
+   "text": "已经到手了",
+   "x": 1452,
+   "y": 573
+  },
+  {
+   "text": "本",
+   "x": 395,
+   "y": 745
+  },
+  {
+   "text": "有空我就来取!",
+   "x": 447,
+   "y": 779
+  },
+  {
+   "text": "有空我就来取！",
+   "x": 873,
+   "y": 789
+  },
+  {
+   "text": "-以上为最新",
+   "x": 1150,
+   "y": 873
+  },
+  {
+   "text": "日常信息",
+   "x": 373,
+   "y": 893
+  }
+ ]
+}
