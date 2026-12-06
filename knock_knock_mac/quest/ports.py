@@ -12,6 +12,7 @@ class QuestPorts:
     screenshot: Callable[[], Any] | None = None
     ocr: Callable[..., Any] | None = None  # ocr(frame, rect=None)，rect 是 (x1,y1,x2,y2)
     click: Callable[[int, int, float], bool] | None = None
+    hold: Callable[[int, int, float], bool] | None = None  # hold(x, y, seconds) press-and-hold
     joystick: Callable[[float, float, float, float], bool] | None = None
     camera_drag: Callable[[int], bool] | None = None
     sleep: Callable[[float], None] | None = None

@@ -41,6 +41,17 @@ def make_quest_ports(
             sleep(wait)
         return ok
 
+    def hold(x: int, y: int, seconds: float) -> bool:
+        """按住不动若干秒；暂停/停止时 fail-closed；秒数钳制在 (0.2, 3.0]。"""
+        if is_stopped():
+            return False
+        seconds = max(0.2, min(3.0, float(seconds)))
+        pc_alt = bool(pc_alt_for(x, y)) if pc_alt_for is not None else False
+        try:
+            return bool(controller.click(make_point(x, y), press_time=seconds, pc_alt=pc_alt))
+        except Exception:
+            return False
+
     def camera_drag(dx: int) -> bool:
         """镜头拖动端口；暂停/停止时 fail-closed。使用 controller.drag_to(duration=0.2)。"""
         if is_stopped() or dx == 0 or not hasattr(controller, 'drag_to'):
@@ -70,6 +81,7 @@ def make_quest_ports(
         screenshot=screenshot,
         ocr=ocr,
         click=click,
+        hold=hold,
         joystick=joystick,
         camera_drag=camera_drag,
         sleep=sleep,

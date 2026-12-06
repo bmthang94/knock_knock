@@ -28,6 +28,7 @@ from quest_harness import (  # noqa: E402
 )
 from knock_knock_mac.quest.errors import REASON_GROUPS, ReasonCode, ReasonGroup  # noqa: E402
 from knock_knock_mac.quest.observer import build_observation  # noqa: E402
+from knock_knock_mac.quest.ports import QuestPorts  # noqa: E402
 from knock_knock_mac.quest.profile_loader import load_bundled_profiles  # noqa: E402
 from knock_knock_mac.quest.progress import LockState, QuestProgressStore  # noqa: E402
 from knock_knock_mac.quest.runlog import (  # noqa: E402
@@ -831,3 +832,69 @@ def test_probe_rows_and_none_intent_do_not_change_resume(tmp_path: Path) -> None
     store = make_store(tmp_path)
     verdict = plan_resume(read_run(path), PROFILES, store, lambda: (_ for _ in ()).throw(AssertionError('不应观察')))
     assert verdict.action is ResumeAction.CONTINUE
+
+
+def test_wrap_ports_hold_row_shape(tmp_path: Path) -> None:
+    """hold 输入在日志里 input='hold' 且带 hold_s；intent 先于输入落盘。"""
+    import numpy as np
+
+    from knock_knock_mac.quest.runlog import QuestRunLog
+
+    calls: list[tuple] = []
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    log_handle = QuestRunLog(tmp_path, 'hold-run')
+    log_handle.start(dry_run=False)
+    seen: list[str] = []
+
+    def hold_port(x: int, y: int, seconds: float) -> bool:
+        events = read_run(log_handle.path).events
+        intents = [e for e in events if e.get('kind') == 'intent']
+        if not intents or intents[-1].get('input') != 'hold':
+            seen.append('missing intent before input')
+        calls.append((x, y, seconds))
+        return True
+
+    ports = QuestPorts(
+        screenshot=lambda: frame,
+        ocr=lambda f, rect=None: {'ocr_texts': []},
+        click=lambda x, y, wait=0.0: True,
+        hold=hold_port,
+        sleep=lambda s: None,
+        is_stopped=lambda: False,
+        now=lambda: 0.0,
+    )
+    wrapped = log_handle.wrap_ports(ports)
+    assert wrapped.hold is not None
+    assert wrapped.hold(1746, 77, 1.5) is True
+    assert calls == [(1746, 77, 1.5)]
+    assert seen == []
+    frame[0, 0] = (255, 255, 255)  # 画面变化 -> 下一次截图补写 ack result
+    wrapped.screenshot()
+
+    events = read_run(log_handle.path).events
+    intents = [e for e in events if e.get('kind') == 'intent' and e.get('input') == 'hold']
+    assert len(intents) == 1
+    assert intents[0]['hold_s'] == 1.5
+    assert intents[0]['x'] == 1746 and intents[0]['y'] == 77
+    results = [e for e in events if e.get('kind') == 'result' and e.get('intent_id') == intents[0]['intent_id']]
+    assert results
+
+
+def test_wrap_ports_without_hold_passes_none(tmp_path: Path) -> None:
+    import numpy as np
+
+    from knock_knock_mac.quest.runlog import QuestRunLog
+
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    log_handle = QuestRunLog(tmp_path, 'nohold-run')
+    log_handle.start(dry_run=False)
+    ports = QuestPorts(
+        screenshot=lambda: frame,
+        ocr=lambda f, rect=None: {'ocr_texts': []},
+        click=lambda x, y, wait=0.0: True,
+        sleep=lambda s: None,
+        is_stopped=lambda: False,
+        now=lambda: 0.0,
+    )
+    wrapped = log_handle.wrap_ports(ports)
+    assert wrapped.hold is None

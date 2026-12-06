@@ -111,9 +111,18 @@ def gated_click(
     x: int,
     y: int,
     wait: float = 0.0,
+    hold_s: float | None = None,
 ) -> ReasonCode | None:
-    """点击前重新截图/OCR/分类；被门禁拒绝或端口失败时绝不视为成功。"""
-    if ports.screenshot is None or ports.ocr is None or ports.click is None:
+    """点击前重新截图/OCR/分类；被门禁拒绝或端口失败时绝不视为成功。
+
+    hold_s 不为 None 时发按住输入（ports.hold），门禁语义与点击完全一致。
+    """
+    if ports.screenshot is None or ports.ocr is None:
+        return ReasonCode.INPUT_FAILED
+    use_hold = hold_s is not None
+    if use_hold and ports.hold is None:
+        return ReasonCode.INPUT_FAILED
+    if not use_hold and ports.click is None:
         return ReasonCode.INPUT_FAILED
     frame = ports.screenshot()
     ocr_result = ports.ocr(frame, None)
@@ -121,6 +130,12 @@ def gated_click(
     denied = deny_click(observation, expect)
     if denied is not None:
         return denied
+    if use_hold:
+        assert ports.hold is not None and hold_s is not None
+        if not ports.hold(x, y, hold_s):
+            return ReasonCode.INPUT_FAILED
+        return None
+    assert ports.click is not None
     if not ports.click(x, y, wait):
         return ReasonCode.INPUT_FAILED
     return None

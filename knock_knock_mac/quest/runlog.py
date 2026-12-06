@@ -477,6 +477,7 @@ class QuestRunLog:
     def wrap_ports(self, ports: QuestPorts) -> QuestPorts:
         """返回包了日志的端口；click/joystick ghi-trước，screenshot 负责 ack。"""
         inner_click = ports.click
+        inner_hold = ports.hold
         inner_joystick = ports.joystick
         inner_camera_drag = ports.camera_drag
         inner_screenshot = ports.screenshot
@@ -520,6 +521,21 @@ class QuestRunLog:
             self._pending_ack = (intent_id, self._last_sig)
             return True
 
+        def hold(x: int, y: int, seconds: float) -> bool:
+            if self.failed or inner_hold is None:
+                return False
+            if not self._flush_pending('next_input'):
+                return False
+            intent_id = self._write_input('hold', x, y, extra={'hold_s': seconds})
+            if intent_id is None:
+                return False
+            ok = bool(inner_hold(x, y, seconds))
+            if not ok:
+                self._write_safe('result', intent_id=intent_id, ok=False, ack='port_failed')
+                return False
+            self._pending_ack = (intent_id, self._last_sig)
+            return True
+
         def joystick(x2: float, y2: float, move_time: float, hold_time: float) -> bool:
             if self.failed:
                 return False
@@ -557,6 +573,7 @@ class QuestRunLog:
             screenshot=screenshot if inner_screenshot is not None else None,
             ocr=ocr if inner_ocr is not None else None,
             click=click if inner_click is not None else None,
+            hold=hold if inner_hold is not None else None,
             joystick=joystick if inner_joystick is not None else None,
             camera_drag=camera_drag if inner_camera_drag is not None else None,
             sleep=ports.sleep,
@@ -631,6 +648,8 @@ class QuestRunLog:
                 'label': label,
                 'options': options,
             })
+            if extra:
+                fields.update(extra)
         try:
             self.writer.write('intent', **fields)
         except RunlogUnwritable:

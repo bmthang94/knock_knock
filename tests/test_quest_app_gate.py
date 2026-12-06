@@ -17,7 +17,7 @@ from knock_knock_mac.quest.errors import ReasonCode  # noqa: E402
 from knock_knock_mac.quest.guard import ClickExpectation, deny_click, gated_click  # noqa: E402
 from knock_knock_mac.quest.observer import build_observation  # noqa: E402
 from knock_knock_mac.quest.runlog import mask_uid, save_masked_frame  # noqa: E402
-from knock_knock_mac.quest.screens import QuestScreen  # noqa: E402
+from knock_knock_mac.quest.screens import QuestScreen, classify  # noqa: E402
 
 OD_ROOT = Path(os.environ.get('OD_ROOT', '/Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac'))
 OD_SRC = OD_ROOT / 'src'
@@ -46,8 +46,11 @@ class FakeController:
         self.click_ok = click_ok
         self.calls: list[tuple[str, tuple]] = []
 
-    def click(self, point: P, pc_alt: bool = False) -> bool:
-        self.calls.append(('click', (point.x, point.y, pc_alt)))
+    def click(self, point: P, pc_alt: bool = False, press_time: float | None = None) -> bool:
+        if press_time is None:
+            self.calls.append(('click', (point.x, point.y, pc_alt)))
+        else:
+            self.calls.append(('click', (point.x, point.y, pc_alt, press_time)))
         return self.click_ok
 
     def touch_drag_hold(self, start: P, end: P, move_time: float, hold_time: float) -> bool:
@@ -323,4 +326,66 @@ def test_joystick_plain_world_allowed_still_rejects_dialogue_and_unknown(frame_n
     controller = FakeController()
     ports = ports_with_screens(controller, frame_obj, ocr_obj, (QuestScreen.WORLD_PLAIN,))
     assert ports.joystick(461, 779, 0.1, 0.9) is False
+    assert controller.calls == []
+
+
+# ---------------------------------------------------------------- hold port / gated hold
+
+
+def test_adapter_hold_calls_controller_click_with_press_time() -> None:
+    controller = FakeController()
+    ports, _ = ports_for(controller, frame('L05_world_hud_accompany_label_arrows.png'), ocr('lucia/trans01.json'))
+    assert ports.hold is not None
+    assert ports.hold(1746, 77, 1.5) is True
+    assert controller.calls == [('click', (1746, 77, False, 1.5))]
+
+
+def test_adapter_hold_clamps_seconds() -> None:
+    controller = FakeController()
+    ports, _ = ports_for(controller, frame('L05_world_hud_accompany_label_arrows.png'), ocr('lucia/trans01.json'))
+    assert ports.hold is not None
+    ports.hold(100, 100, 99.0)
+    assert controller.calls[-1][1][3] == 3.0
+    ports.hold(100, 100, 0.01)
+    assert controller.calls[-1][1][3] == 0.2
+
+
+def test_adapter_hold_stopped_sends_nothing() -> None:
+    controller = FakeController()
+    ports, _ = ports_for(controller, None, {'ocr_texts': []}, stopped=True)
+    assert ports.hold is not None
+    assert ports.hold(100, 100, 1.0) is False
+    assert controller.calls == []
+
+
+def test_gated_hold_rejected_on_wrong_screen() -> None:
+    controller = FakeController()
+    ports, _ = ports_for(controller, _black(), text_ocr([('随便', 900, 500, 100, 40)]))
+    code = gated_click(ports, ClickExpectation(QuestScreen.DIALOGUE, None, ()), 100, 100, hold_s=1.0)
+    assert code is not None
+    assert controller.calls == []
+
+
+def test_gated_hold_accepted_on_expected_screen() -> None:
+    controller = FakeController()
+    ports, _ = ports_for(controller, frame('L06_choice_single_option_a.png'), ocr('lucia/dlg03.json'))
+    screen, _ = classify(build_observation(frame('L06_choice_single_option_a.png'), ocr('lucia/dlg03.json')))
+    code = gated_click(ports, ClickExpectation(screen, None, ()), 1746, 77, hold_s=1.5)
+    assert code is None
+    assert controller.calls == [('click', (1746, 77, False, 1.5))]
+
+
+def test_gated_hold_missing_port_fails_closed() -> None:
+    controller = FakeController()
+    ports = make_quest_ports(
+        screenshot=lambda: frame('L05_world_hud_accompany_label_arrows.png'),
+        ocr=lambda f, rect=None: ocr('lucia/trans01.json'),
+        controller=controller,
+        is_stopped=lambda: False,
+        make_point=make_point,
+    )
+    object.__setattr__(ports, 'hold', None)
+    screen, _ = classify(build_observation(frame('L05_world_hud_accompany_label_arrows.png'), ocr('lucia/trans01.json')))
+    code = gated_click(ports, ClickExpectation(screen, None, ()), 100, 100, hold_s=1.0)
+    assert code is ReasonCode.INPUT_FAILED
     assert controller.calls == []
