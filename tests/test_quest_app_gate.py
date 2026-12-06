@@ -265,3 +265,62 @@ def test_mask_uid_exact_region_and_save(tmp_path: Path) -> None:
     out = tmp_path / 'masked.png'
     assert save_masked_frame(img, out)
     assert out.exists()
+
+
+# ---------------------------------------------------------------- joystick_screens 选项
+
+
+def ports_with_screens(controller: FakeController, frame_obj, ocr_obj, screens):
+    return make_quest_ports(
+        screenshot=lambda: frame_obj,
+        ocr=lambda f, rect=None: ocr_obj,
+        controller=controller,
+        is_stopped=lambda: False,
+        sleep=lambda s: None,
+        now=lambda: 0.0,
+        make_point=make_point,
+        joystick_screens=screens,
+    )
+
+
+def test_joystick_default_rejects_plain_world() -> None:
+    """默认行为不变：普通大世界（无同行 HUD）不发摇杆。"""
+    controller = FakeController()
+    ports, _ = ports_for(controller, frame('L01_world_normal_before_open.png'), ocr('lucia/start.json'))
+    assert ports.joystick(461, 779, 0.1, 0.9) is False
+    assert controller.calls == []
+
+
+def test_joystick_plain_world_allowed_accepts_plain_rejects_companion() -> None:
+    plain_frame = frame('L01_world_normal_before_open.png')
+    plain_ocr = ocr('lucia/start.json')
+    controller = FakeController()
+    ports = ports_with_screens(controller, plain_frame, plain_ocr, (QuestScreen.WORLD_PLAIN,))
+    assert ports.joystick(461.2, 779.8, 0.1, 0.9) is True
+    assert controller.calls == [
+        ('touch_drag_hold', ((381, 779), (461, 780), 0.1, 0.9)),
+    ]
+
+    controller = FakeController()
+    ports = ports_with_screens(
+        controller, frame('L05_world_hud_accompany_label_arrows.png'), ocr('lucia/trans01.json'),
+        (QuestScreen.WORLD_PLAIN,),
+    )
+    assert ports.joystick(461, 779, 0.1, 0.9) is False
+    assert controller.calls == []
+
+
+@pytest.mark.parametrize(
+    'frame_name,ocr_rel',
+    [
+        ('L06_choice_single_option_a.png', 'lucia/dlg03.json'),
+        (None, None),
+    ],
+)
+def test_joystick_plain_world_allowed_still_rejects_dialogue_and_unknown(frame_name, ocr_rel) -> None:
+    frame_obj = frame(frame_name) if frame_name else np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr_obj = ocr(ocr_rel) if ocr_rel else {'ocr_texts': []}
+    controller = FakeController()
+    ports = ports_with_screens(controller, frame_obj, ocr_obj, (QuestScreen.WORLD_PLAIN,))
+    assert ports.joystick(461, 779, 0.1, 0.9) is False
+    assert controller.calls == []

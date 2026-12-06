@@ -1455,7 +1455,8 @@ class KnockKnockApp(ZApplication):
         except RunlogUnwritable:
             return self._quest_stop(ReasonCode.RUNLOG_UNWRITABLE)
         try:
-            wrapped = log_handle.wrap_ports(self._quest_ports())
+            from .quest.screens import QuestScreen as _QS
+            wrapped = log_handle.wrap_ports(self._quest_ports(joystick_screens=(_QS.WORLD_PLAIN,)))
             config = QuestConfig(
                 dry_run=settings.dry_run,
                 nav=NavConfig(
@@ -2151,14 +2152,17 @@ class KnockKnockApp(ZApplication):
         """读取同行配置；config 缺属性时全部按默认关闭。"""
         return quest_chain.read_settings(self.config)
 
-    def _quest_ports(self) -> QuestPorts:
-        """构造同行实机端口；pc_alt 只给触控「...」按钮附近。"""
+    def _quest_ports(self, joystick_screens: tuple | None = None) -> QuestPorts:
+        """构造同行实机端口；pc_alt 只给触控「...」按钮附近。joystick_screens 缺省 = 仅同行大世界。"""
         touch = sc.WORLD_INFO_TOUCH_POINT
 
         def pc_alt_for(x: int, y: int) -> bool:
             # chưa kiểm chứng live, Phase 9
             return abs(x - touch.x) <= 40 and abs(y - touch.y) <= 40
 
+        kwargs: dict = {}
+        if joystick_screens is not None:
+            kwargs['joystick_screens'] = joystick_screens
         return make_quest_ports(
             screenshot=self.screenshot,
             ocr=lambda frame, rect=None: self._ocr_results(frame, Rect(*rect) if rect else None),
@@ -2166,6 +2170,7 @@ class KnockKnockApp(ZApplication):
             is_stopped=self._trust_input_blocked,
             make_point=Point,
             pc_alt_for=pc_alt_for,
+            **kwargs,
         )
 
     def _quest_base_dir(self) -> Path:

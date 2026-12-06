@@ -26,6 +26,7 @@ def make_quest_ports(
     make_point: Callable[[int, int], Any],
     joy_center: tuple[float, float] | None = None,
     pc_alt_for: Callable[[int, int], bool] | None = None,
+    joystick_screens: tuple[QuestScreen, ...] = (QuestScreen.WORLD_COMPANION,),
 ) -> QuestPorts:
     """组装同伴任务端口。不 import 一条龙类型，Point 工厂由调用方传入。"""
     center = joy_center if joy_center is not None else NavConfig().joy_center
@@ -53,13 +54,13 @@ def make_quest_ports(
         return True
 
     def joystick(x2: float, y2: float, move_time: float, hold_time: float) -> bool:
-        """发摇杆前重新观察；不是同行大世界就不发输入。"""
+        """发摇杆前重新观察；不在允许的大世界画面集合里就不发输入。"""
         if is_stopped():
             return False
         frame = screenshot()
         observation = build_observation(frame, ocr(frame, None))
         screen, _ = classify(observation)
-        if screen is not QuestScreen.WORLD_COMPANION:
+        if screen not in joystick_screens:
             return False
         start = make_point(round(center[0]), round(center[1]))
         end = make_point(round(x2), round(y2))

@@ -516,3 +516,31 @@ def test_trust_task_node_continues_after_none_but_never_after_stop(tmp_path: Pat
     assert result.status == chain.STATUS_STOP
     assert app._quest_stop_code is ReasonCode.SCHEDULE_NOT_REACHED
     assert len(created) == 1
+
+
+def test_trust_node_ports_allow_plain_world_but_quest_node_keeps_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Trust 节点的实机端口放行普通大世界摇杆；quest-only 节点保持默认。"""
+    from knock_knock_mac.quest.screens import QuestScreen
+
+    seen: list[object] = []
+    real_factory = app_module.make_quest_ports
+
+    def spy_make_ports(**kwargs):
+        seen.append(kwargs.get('joystick_screens', 'default'))
+        return real_factory(**kwargs)
+
+    monkeypatch.setattr(app_module, 'make_quest_ports', spy_make_ports)
+
+    cfg = FakeConfig()
+    cfg.trust_task_enabled = True
+    cfg.quest_dry_run = True
+    app, _controller = make_app(tmp_path / 'trust', cfg)
+    app.trust_task_run_node()
+    assert seen and seen[-1] == (QuestScreen.WORLD_PLAIN,)
+
+    monkeypatch.setattr(app_module, 'run_logged', lambda *a, **kw: _summary(kw['run_id'], ReasonCode.NO_PENDING_CARD))
+    cfg2 = FakeConfig()
+    cfg2.quest_runner_enabled = True
+    app2, _controller2 = make_app(tmp_path / 'quest', cfg2)
+    app2.quest_run_node()
+    assert seen[-1] == 'default'
