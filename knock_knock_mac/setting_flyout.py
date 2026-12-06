@@ -22,6 +22,7 @@ from one_dragon_qt.widgets.setting_card.switch_setting_card import (
 )
 
 from . import const
+from .i18n import tr
 from .config import KnockKnockConfig
 
 
@@ -30,26 +31,23 @@ class KnockKnockSettingFlyout(AppSettingFlyout):
 
     def _setup_ui(self, layout: QVBoxLayout) -> None:
         self.attempts_opt = SpinBoxSettingCard(
-            icon='', title='尝试邀约次数',
-            content='一天最多点几次「邀约」。成功上限仍是 3 次；'
-                    '这个数比 3 大是为了跨过信赖全满、卡升阶任务那些点不动的人',
+            icon='', title=tr('尝试邀约次数'),
+            content=tr('一天最多点几次「邀约」。成功上限仍是 3 次；这个数比 3 大是为了跨过信赖全满、卡升阶任务那些点不动的人'),
             minimum=1, maximum=30,
             margins=self.card_margins,
         )
         layout.addWidget(self.attempts_opt)
 
         self.continue_opt = SwitchSettingCard(
-            icon='', title='达到信赖后继续骚扰代理人',
-            content='开着：信赖满级弹窗点「确认」，继续邀约（拿不到更多信赖值，'
-                    '但邀约流程能走完）；关着：点「取消」，换下一个',
+            icon='', title=tr('达到信赖后继续骚扰代理人'),
+            content=tr('开着：信赖满级弹窗点「确认」，继续邀约（拿不到更多信赖值，但邀约流程能走完）；关着：点「取消」，换下一个'),
             margins=self.card_margins,
         )
         layout.addWidget(self.continue_opt)
 
         self.ben_trust_opt = SwitchSettingCard(
-            icon='', title='实验性：Ben 信赖赴约模式',
-            content='在「绳网 / 日程」选中本的当前约会后启动。'
-                    '日程不符、缺失或读不清时停手。实验性功能，默认关闭。',
+            icon='', title=tr('实验性：Ben 信赖赴约模式'),
+            content=tr('在「绳网 / 日程」选中本的当前约会后启动。日程不符、缺失或读不清时停手。实验性功能，默认关闭。'),
             margins=self.card_margins,
         )
         layout.addWidget(self.ben_trust_opt)
@@ -58,18 +56,16 @@ class KnockKnockSettingFlyout(AppSettingFlyout):
 
         from .trust.profiles import BEN
         self.ben_period_opt = ComboBoxSettingCard(
-            icon='', title='Ben 邀约时段',
-            content='用于已启用的邀约流程（上午/下午/夜晚）；赴约接手以当前日程为准。',
-            options_list=[ConfigItem(label=p, value=p) for p in BEN.periods],
+            icon='', title=tr('Ben 邀约时段'),
+            content=tr('用于已启用的邀约流程（上午/下午/夜晚）；赴约接手以当前日程为准。'),
+            options_list=[ConfigItem(label=tr(p), value=p) for p in BEN.periods],
             margins=self.card_margins,
         )
         layout.addWidget(self.ben_period_opt)
 
-        self.quest_content = (
-            '实验性；开启=只跑同行任务，需要玩家先有待办卡片；默认关'
-        )
+        self.quest_content = tr('实验性；开启=只跑同行任务，需要玩家先有待办卡片；默认关')
         self.quest_opt = SwitchSettingCard(
-            icon='', title='实验性：同行任务模式',
+            icon='', title=tr('实验性：同行任务模式'),
             content=self.quest_content,
             margins=self.card_margins,
         )
@@ -98,5 +94,5 @@ class KnockKnockSettingFlyout(AppSettingFlyout):
         )
         if bool(getattr(config, 'quest_allow_imported', False)):
             self.quest_opt.setContent(
-                self.quest_content + ' ⚠ 配置文件已允许导入档案（quest_allow_imported），仅限你审核过的 JSON'
+                self.quest_content + tr(' ⚠ 配置文件已允许导入档案（quest_allow_imported），仅限你审核过的 JSON')
             )
