@@ -13,6 +13,7 @@ from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavStatus
 from knock_knock_mac.quest.observer import QuestObservation
 from knock_knock_mac.quest.profiles import QuestContactName, QuestProfile, QuestSource
 from knock_knock_mac.quest.screens import QuestScreen, classify
+from knock_knock_mac.trust.decisions import OcrItem
 from knock_knock_mac.quest.shift import Shift
 from tests.sim_world import Rect, SimWorld
 
@@ -654,3 +655,34 @@ def test_single_arrows_then_plain_is_not_focused() -> None:
     result = run_world(world, NavConfig(), sensors)
     assert result.status is not NavStatus.FOCUSED
     assert result.status is NavStatus.FOCUS_EXHAUSTED
+
+
+def test_allowed_world_screens_accepts_plain_world_but_default_rejects_it() -> None:
+    """同一个普通世界画面：默认仍不是可导航世界，显式允许后才能导航到取景。"""
+    def make_world() -> tuple[SimWorld, object]:
+        world = SimWorld(npc_x=80.0)
+        base_observe = world.observe
+
+        def plain_observe(frame):
+            observed = base_observe(frame)
+            if frame.mode == 'dialogue':
+                return observed
+            hud = OcrItem(text='和露西对话', x=150, y=200)
+            return replace(observed, items=(*observed.items, hud), tracker_text=None, hud_accompany=False)
+
+        return world, replace(world.sensors(), observe=plain_observe)
+
+    cfg = NavConfig()
+    world, sensors = make_world()
+    rejected = run_world(world, cfg, sensors)
+    assert rejected.status is NavStatus.UNSAFE_SCREEN
+    assert rejected.note == QuestScreen.WORLD_PLAIN.value
+
+    world, sensors = make_world()
+    allowed = run_world(world, replace(cfg, allowed_world_screens=(QuestScreen.WORLD_PLAIN,)), sensors)
+    assert allowed.status is NavStatus.FOCUSED
+    assert_limits(allowed, cfg)
+
+    # 默认 WORLD_COMPANION 行为不变：未改 allowed_world_screens 时同一个普通模拟世界仍可 focused。
+    companion = run_world(SimWorld(npc_x=80.0), NavConfig())
+    assert companion.status is NavStatus.FOCUSED

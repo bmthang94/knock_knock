@@ -4,13 +4,15 @@ from __future__ import annotations
 import copy
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from quest_harness import ScriptedGame, black_frame, fake_navigate, frame, rect_around, synth_advance_frame  # noqa: E402
+from quest_harness import ScriptedGame, black_frame, fake_navigate, frame, rect_around, synth_advance_frame, synth_choice_frame  # noqa: E402
 
 import knock_knock_mac.quest.trust_task as trust_task_module  # noqa: E402
 from knock_knock_mac.quest.errors import ReasonCode  # noqa: E402
@@ -19,7 +21,7 @@ from knock_knock_mac.quest.profile_loader import load_bundled_profiles, load_pro
 from knock_knock_mac.quest.profile_schema import ProfileValidationError, validate_profile_data  # noqa: E402
 from knock_knock_mac.quest.progress import LockState, QuestProgressStore  # noqa: E402
 from knock_knock_mac.quest.runner import QuestConfig  # noqa: E402
-from knock_knock_mac.quest.trust_task import TrustTaskRunner  # noqa: E402
+from knock_knock_mac.quest.trust_task import TrustTaskRunner, _Stop  # noqa: E402
 
 PROFILES = load_bundled_profiles()
 REMIEL = PROFILES['remiel_until_sea_blue']
@@ -204,12 +206,12 @@ def test_dry_run_sends_no_input(tmp_path: Path) -> None:
     assert game.clicks == []
 
 
-def seed_in_progress(store: QuestProgressStore, stage: str) -> None:
+def seed_in_progress(store: QuestProgressStore, stage: str, trust_seen: bool = True) -> None:
     task = REMIEL.trust_task
     assert task is not None
     store.mark_pending(REMIEL.character_id, task.event_id, task.title_texts[0])
     store.mark_in_progress(REMIEL.character_id, task.event_id)
-    store.checkpoint(REMIEL.character_id, task.event_id, stage, True, True)
+    store.checkpoint(REMIEL.character_id, task.event_id, stage, True, trust_seen)
 
 
 def test_resume_from_skipped_world_goes_directly_to_rewards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,3 +253,319 @@ def test_profile_schema_trust_task_shape() -> None:
     raw['trust_task']['bad_key'] = 'x'
     with pytest.raises(ProfileValidationError):
         validate_profile_data(raw)
+
+# ---------------------------------------------------------------- 奖励安全路径
+
+
+def reward_ocr(rows: list[dict[str, object]], claimed_labels: set[str] | None = None) -> dict:
+    """合成信赖奖励面板 OCR；x/y 直接是中心点。"""
+    claimed_labels = claimed_labels or set()
+    items: list[dict[str, object]] = [{'text': '信赖奖励', 'x': 494, 'y': 196}]
+    for row in rows:
+        label = str(row['label'])
+        y = int(row['y'])
+        items.append({'text': label, 'x': 700, 'y': y})
+        state = 'claimed' if label in claimed_labels else str(row.get('state', 'unknown'))
+        if state in ('not_done', 'claimed'):
+            items.append({'text': '未完成' if state == 'not_done' else '已领取', 'x': 1262, 'y': y + 100})
+    return {'ocr_texts': items}
+
+
+def reward_frame(claimable_ys: list[int]) -> object:
+    """黑底奖励面板；只给指定行画暗底上的亮黄领取块。"""
+    img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    for y in claimable_ys:
+        img[y + 70:y + 100, 1210:1250] = (0, 220, 255)
+    return img
+
+
+def reward_rows_spec(count: int = 4, state: str = 'unknown', label_prefix: str = '友好') -> list[dict[str, object]]:
+    return [
+        {'label': f'提升信赖至『{label_prefix}{index}』可领取', 'y': 350 + index * 150, 'state': state, 'claimable': True}
+        for index in range(count)
+    ]
+
+
+def install_reward_script(game: ScriptedGame, rows: list[dict[str, object]], *, mark_claimed: bool = True) -> dict[str, object]:
+    """把 rewards/popup 两场变成按领取顺序更新的动态奖励面板。"""
+    game.transitions['rewards'] = []
+    game.transitions['popup'] = []
+    game.add_transition('rewards', rect_around(1474, 176, 18), 'card')
+    state: dict[str, object] = {'confirmed': 0, 'claimed_labels': set(), 'claim_clicks': []}
+
+    def current_rows() -> tuple[object, dict]:
+        claimed = state['claimed_labels']
+        assert isinstance(claimed, set)
+        claimable = [
+            int(row['y']) for row in rows
+            if bool(row.get('claimable')) and str(row['label']) not in claimed
+        ]
+        return reward_frame(claimable), reward_ocr(rows, claimed)
+
+    def refresh() -> None:
+        game.scenes['rewards'] = current_rows()
+
+    def on_click(x: int, y: int) -> None:
+        if game.scene == 'rewards' and x == 1270:
+            clicks = state['claim_clicks']
+            assert isinstance(clicks, list)
+            clicks.append((x, y))
+            game.scene = 'popup'
+            game.scene_elapsed = 0.0
+        elif game.scene == 'popup' and (x, y) == (978, 776):
+            if mark_claimed:
+                claimable_rows = [row for row in rows if bool(row.get('claimable'))]
+                index = int(state['confirmed'])
+                if index < len(claimable_rows):
+                    claimed = state['claimed_labels']
+                    assert isinstance(claimed, set)
+                    claimed.add(str(claimable_rows[index]['label']))
+            state['confirmed'] = int(state['confirmed']) + 1
+            refresh()
+            game.scene = 'rewards'
+            game.scene_elapsed = 0.0
+
+    refresh()
+    game.on_click = on_click
+    return state
+
+
+def reward_only_game(rows: list[dict[str, object]], *, mark_claimed: bool = True) -> tuple[ScriptedGame, dict[str, object]]:
+    game = ScriptedGame({'rewards': (black_frame(), {'ocr_texts': []}), 'popup': (black_frame(), trust_ocr('popup_A689.json'))}, 'rewards')
+    state = install_reward_script(game, rows, mark_claimed=mark_claimed)
+    return game, state
+
+
+def direct_reward_runner(game: ScriptedGame, tmp_path: Path) -> TrustTaskRunner:
+    return TrustTaskRunner(
+        game.ports(), make_store(tmp_path), run_id='reward-direct',
+        config=QuestConfig(poll_s=0.05, loading_timeout_s=2.0), navigate=fake_navigate(),
+    )
+
+
+def test_reward_claiming_stops_after_three_of_four_claimable_rows(tmp_path: Path) -> None:
+    game, state = reward_only_game(reward_rows_spec(4))
+    runner = direct_reward_runner(game, tmp_path)
+    look, claims, rows = runner._claim_rewards(REMIEL, 'event', runner._look())
+    assert claims == 3
+    assert state['claim_clicks'] == [(1270, 448), (1270, 598), (1270, 748)]
+    assert (1270, 898) not in game.clicks
+    assert game.clicks.count((978, 776)) == 3
+
+
+def test_reward_row_still_claimable_after_confirm_stops_without_more_claims(tmp_path: Path) -> None:
+    game, state = reward_only_game(reward_rows_spec(2), mark_claimed=False)
+    runner = direct_reward_runner(game, tmp_path)
+    with pytest.raises(_Stop) as caught:
+        runner._claim_rewards(REMIEL, 'event', runner._look())
+    assert caught.value.code is ReasonCode.UNACKNOWLEDGED_CLICK
+    assert state['claim_clicks'] == [(1270, 448)]
+    assert game.clicks.count((978, 776)) == 1
+
+
+def test_reward_label_mismatch_is_not_clicked_and_warns(tmp_path: Path) -> None:
+    rows = [{'label': '提升信赖至『信赖』可领取', 'y': 350, 'state': 'unknown', 'claimable': True}]
+    game, state = reward_only_game(rows)
+    task = replace(REMIEL.trust_task, reward_labels=('友好',))
+    profile = replace(REMIEL, trust_task=task)
+    runner = direct_reward_runner(game, tmp_path)
+    _look, claims, _rows = runner._claim_rewards(profile, 'event', runner._look())
+    assert claims == 0
+    assert state['claim_clicks'] == []
+    assert ReasonCode.REWARD_LABEL_MISMATCH in runner.warnings
+
+
+def test_reward_states_not_done_claimed_unknown_are_never_clicked(tmp_path: Path) -> None:
+    rows = [
+        {'label': '提升信赖至『友好』可领取', 'y': 350, 'state': 'not_done', 'claimable': False},
+        {'label': '提升信赖至『亲近』可领取', 'y': 500, 'state': 'claimed', 'claimable': False},
+        {'label': '提升信赖至『信赖』可领取', 'y': 650, 'state': 'unknown', 'claimable': False},
+        {'label': '提升信赖至『友好2』可领取', 'y': 800, 'state': 'unknown', 'claimable': True},
+    ]
+    game, state = reward_only_game(rows)
+    runner = direct_reward_runner(game, tmp_path)
+    _look, claims, _rows = runner._claim_rewards(REMIEL, 'event', runner._look())
+    assert claims == 1
+    assert state['claim_clicks'] == [(1270, 898)]
+    assert game.clicks.count((978, 776)) == 1
+
+
+def resume_reward_game(rows: list[dict[str, object]], *, mark_claimed: bool = True) -> ScriptedGame:
+    game = happy_game()
+    install_reward_script(game, rows, mark_claimed=mark_claimed)
+    return game
+
+
+def run_resumed_rewards(game: ScriptedGame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, trust_seen: bool, profile=REMIEL):
+    store = make_store(tmp_path)
+    seed_in_progress(store, 'skipped', trust_seen)
+    monkeypatch.setattr(trust_task_module, 'label_has_arrows', lambda *args: FocusState.ARROWS)
+    monkeypatch.setattr(trust_task_module, 'can_click_interact', lambda *args: True)
+    runner = TrustTaskRunner(game.ports(), store, run_id='resume-rewards', config=QuestConfig(poll_s=0.05), navigate=fake_navigate())
+    return runner.run(profile)
+
+
+def test_completion_rule_no_claims_but_only_claimed_or_not_done_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [
+        {'label': '提升信赖至『信赖』可领取', 'y': 350, 'state': 'not_done', 'claimable': False},
+        {'label': '提升信赖至『友好』可领取', 'y': 500, 'state': 'claimed', 'claimable': False},
+    ]
+    result = run_resumed_rewards(resume_reward_game(rows), tmp_path, monkeypatch, trust_seen=True)
+    assert result.status is ReasonCode.COMPLETED
+
+
+def test_completion_rule_rank_up_true_but_claimable_row_remains_is_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{'label': '提升信赖至『信赖』可领取', 'y': 350, 'state': 'unknown', 'claimable': True}]
+    task = replace(REMIEL.trust_task, reward_labels=('友好',))
+    profile = replace(REMIEL, trust_task=task)
+    result = run_resumed_rewards(resume_reward_game(rows), tmp_path, monkeypatch, trust_seen=True, profile=profile)
+    assert result.status is ReasonCode.PENDING_VERIFY
+    assert ReasonCode.REWARD_LABEL_MISMATCH in result.warnings
+
+
+def test_completion_rule_rank_up_false_with_confirmed_claim_is_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{'label': '提升信赖至『友好』可领取', 'y': 350, 'state': 'unknown', 'claimable': True}]
+    result = run_resumed_rewards(resume_reward_game(rows), tmp_path, monkeypatch, trust_seen=False)
+    assert result.status is ReasonCode.PENDING_VERIFY
+
+
+# ---------------------------------------------------------------- CHOICE 与幂等点击
+
+
+def choice_scene() -> tuple[object, dict]:
+    return synth_choice_frame('trust_choice', (564, 662)), {'ocr_texts': [
+        {'text': '啊?我明明特意提前赶到的', 'x': 1570, 'y': 562},
+        {'text': '抱歉，可能时间显示有问题', 'x': 1570, 'y': 662},
+        {'text': '蕾米埃尔', 'x': 959, 'y': 748},
+        {'text': '竟然把同伴晾在港口吹海风，不合格！', 'x': 952, 'y': 888},
+    ]}
+
+
+def test_choice_during_arrive_stable_reads_stops_without_interact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = ScriptedGame({'choice': choice_scene()}, 'choice')
+    runner = make_runner(game, tmp_path, monkeypatch)
+    with pytest.raises(_Stop) as caught:
+        runner._arrive(REMIEL, 'event')
+    assert caught.value.code is ReasonCode.UNKNOWN_CHOICE
+    assert game.clicks == []
+
+
+def test_choice_right_after_interact_stops_before_story_menu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = happy_game()
+    game.scenes['choice'] = choice_scene()
+    game.transitions['world'] = [
+        (rect, 'choice' if target == 'dialogue' else target)
+        for rect, target in game.transitions['world']
+    ]
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.UNKNOWN_CHOICE
+    assert game.clicks.count((1577, 803)) == 1
+    assert (1727, 123) not in game.clicks
+
+
+def test_choice_before_skip_menu_never_clicks_menu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = ScriptedGame({'choice': choice_scene()}, 'choice')
+    runner = make_runner(game, tmp_path, monkeypatch)
+    look = runner._look()
+    with pytest.raises(_Stop) as caught:
+        runner._skip_story(REMIEL, 'event', look)
+    assert caught.value.code is ReasonCode.UNKNOWN_CHOICE
+    assert game.clicks == []
+
+
+def test_choice_after_story_menu_stops_before_skip_confirm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = happy_game()
+    game.scenes['choice'] = choice_scene()
+    game.transitions['dialogue'] = [(rect, 'choice') for rect, _target in game.transitions['dialogue']]
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.UNKNOWN_CHOICE
+    assert game.clicks.count((1727, 123)) == 1
+    assert (1150, 676) not in game.clicks
+
+
+def test_interact_is_clicked_exactly_once_when_no_dialogue_appears(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = happy_game()
+    game.transitions['world'] = [
+        (rect, target) for rect, target in game.transitions['world'] if target != 'dialogue'
+    ]
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.INTERACT_NO_EFFECT
+    assert game.clicks.count((1577, 803)) == 1
+
+
+# ---------------------------------------------------------------- Knock Knock 关闭
+
+
+def close_game(card_items: list[dict[str, object]]) -> ScriptedGame:
+    card = copy.deepcopy(trust_ocr('contacts_B186.json'))
+    card['ocr_texts'] = [item for item in card['ocr_texts'] if item['text'] != 'X'] + card_items
+    game = ScriptedGame({
+        'rewards': (frame('T08_reward_claim_pills_A686_absolute.png'), trust_ocr('rewards_A686.json')),
+        'card': (black_frame(), card),
+        'world': (black_frame(), trust_ocr('banner_A656.json')),
+    }, 'rewards')
+    game.add_transition('rewards', rect_around(1474, 176, 18), 'card')
+    game.add_transition('card', rect_around(1581, 157, 35), 'world')
+    return game
+
+
+def test_card_header_x_is_clicked_exactly_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from knock_knock_mac.quest.screens import QuestScreen
+
+    game = close_game([{'text': 'X', 'x': 1560, 'y': 133, 'width': 46, 'height': 47}])
+    expectations = []
+    real_gated_click = trust_task_module.gated_click
+
+    def spy_gated_click(ports, expectation, x, y, wait=0.0):
+        expectations.append((expectation.screen, x, y))
+        return real_gated_click(ports, expectation, x, y, wait)
+
+    monkeypatch.setattr(trust_task_module, 'gated_click', spy_gated_click)
+    runner = direct_reward_runner(game, tmp_path)
+    runner._close_rewards(runner._look())
+    assert game.clicks == [(1474, 176), (1583, 156)]
+    assert expectations[-1] == (QuestScreen.CARD, 1583, 156)
+    assert len(game.clicks) == 2
+
+
+@pytest.mark.parametrize('item', [
+    {'text': 'X', 'x': 1300, 'y': 133, 'width': 46, 'height': 47},
+    {'text': 'X', 'x': 1560, 'y': 300, 'width': 46, 'height': 47},
+])
+def test_fake_x_outside_card_header_zone_is_ignored(tmp_path: Path, item: dict[str, object]) -> None:
+    game = close_game([item])
+    runner = direct_reward_runner(game, tmp_path)
+    with pytest.raises(_Stop) as caught:
+        runner._close_rewards(runner._look())
+    assert caught.value.code is ReasonCode.UNEXPECTED_SCREEN
+    assert game.clicks == [(1474, 176)]
+
+
+def test_missing_card_header_x_stops_without_close_click(tmp_path: Path) -> None:
+    game = close_game([])
+    runner = direct_reward_runner(game, tmp_path)
+    with pytest.raises(_Stop) as caught:
+        runner._close_rewards(runner._look())
+    assert caught.value.code is ReasonCode.UNEXPECTED_SCREEN
+    assert game.clicks == [(1474, 176)]
+
+
+# ---------------------------------------------------------------- 真实剧情箭头画面
+
+
+def test_real_story_arrow_crop_makes_a636_dialogue() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+    from knock_knock_mac.quest.screens import QuestScreen, classify
+
+    observation = build_observation(frame('T11_story_continue_arrow_absolute.png'), trust_ocr('story_A636.json'))
+    assert observation.continue_arrow == (1536, 975)
+    assert classify(observation)[0] is QuestScreen.DIALOGUE
+
+
+def test_a636_ocr_without_story_arrow_pixels_is_not_dialogue() -> None:
+    from knock_knock_mac.quest.observer import build_observation
+    from knock_knock_mac.quest.screens import QuestScreen, classify
+
+    observation = build_observation(black_frame(), trust_ocr('story_A636.json'))
+    assert observation.continue_arrow is None
+    assert classify(observation)[0] is not QuestScreen.DIALOGUE
