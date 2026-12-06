@@ -8,6 +8,11 @@ Mỗi lần chạy thật phải được chủ dự án đồng ý. Không phá
 - Run kết thúc `unexpected_screen` vì khung hoàn toàn đen sau `确认`; `96f5ce1` đã sửa offline nhưng chưa rerun live sau sửa.
 - MESSAGE tab sau reset xác nhận `[已办]大富翁南宫羽` và `委托已完成`; plugin progress vẫn cần finalize ở lần chạy sau.
 
+## Kết quả Type A Trust-rank Remiel 2026-12-06
+
+- Owner đã chạy tay `[信赖]传奇的日常` một lần và capture 754 khung; xem `plans/reports/observation-261206-remiel-trust-typeA-live.md`.
+- Plugin chưa implement Type A/Trust-rank; fixture T01–T06 chỉ là bằng chứng màn hình, chưa có test phụ thuộc.
+
 ## Concern cần chạy thật để có thêm thông tin
 
 - [ ] **Fixture hộp mời Nangong Yu** — Lý do: thiếu ảnh thật cho replay. Dữ liệu/cách thu: ảnh đã che UID + OCR hộp `是否向南宫羽发出邀约同行？` (Send a companion invitation to Nangong Yu?) và hai lựa chọn mở đầu. Cần chủ dự án: chờ reset lượt, chạy/chụp lại. Xong: có fixture + test replay. Phase 1,2,5.
@@ -39,7 +44,7 @@ Mỗi lần chạy thật phải được chủ dự án đồng ý. Không phá
 - [ ] **Servo sign calibration** — Dấu `phi=-90/+90` theo label x trong close alignment chưa có servo pulse live nào kiểm chứng; `ee4b6701` không phát sinh servo pulse. Phase 4,9.
 - [ ] **Finalize Nangong progress** — Progress hiện là state `exit`, `main_done=True`, `trust_seen=True`. Theo code reading, lần chạy sau ở plain world sẽ `_finalize` thành `COMPLETED` rồi tiếp tục vòng nhiều nhiệm vụ, không mời lại Nangong; cần xác nhận bằng run thật. Phase 7,9.
 - [ ] **Neo prompt thật cho Remiel** — Neo trong profile hiện trùng text đáp án; cần ghi prompt thật từ ảnh/OCR. Biến thể phồn thể `你贏了` đã thêm. Phase 2,9.
-- [ ] **Hồ sơ Type A schedule-trust** — Chưa làm. Phase 2,9.
+- [ ] **Hồ sơ Type A schedule-trust** — Owner đã chạy tay một ca Remiel Trust-rank `[信赖]传奇的日常` 2026-12-06 và có fixture T01–T06; plugin support chưa làm. Phase 2,9.
 - [ ] **Nhân vật khác** — Nangong `nangong_tycoon` đã chạy live qua plugin; Lucia và các nhân vật còn lại chưa chạy/kiểm bằng plugin live. Phase 2,9.
 - [ ] **Autoreload plugin không cần restart OD + sudo** — Hôm nay cần khoảng 13 lần restart OD; cần cơ chế nạp lại hoặc quy trình nhanh hơn. Phase 8,9.
 - [ ] **Offline replay tool trên stop frames đã lưu** — Chưa có công cụ replay chẩn đoán trực tiếp trên các stop frame. Phase 8,9.

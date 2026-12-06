@@ -177,7 +177,7 @@ Số đo làm cơ sở: `plan.md` ~19 KB; mỗi phase 5–11 KB; `app.py` 213 KB
 | 6 | [Quest runner core](./phase-06-quest-runner-core.md) | Chạy thật cho Remiel: đủ 7 lựa chọn, tự bấm tương tác một lần, vào 自由同行, thoát đồng hành, ghi pending_verify ([已办] đã đọc trực tiếp ở tab tin nhắn 2026-12-05). Với Nangong `ee4b6701`: interact một lần tại `(1577,803)`, hội thoại đầy đủ, vào 自由同行, exit HUD/panel/确认 đều bấm được; Trust toast đã thấy trong OCR log. Run kết thúc `unexpected_screen` chỉ vì khung đen sau xác nhận; `96f5ce1` đã sửa offline, chưa rerun live sau sửa. |
 | 7 | [Runlog and resume](./phase-07-runlog-and-resume.md) | Tiếp tục được tình cờ nhiều lần (từ màn đen, từ lựa chọn, từ bảng thoát/finalize); chưa có bài kiểm ngắt có chủ đích. |
 | 8 | [App integration](./phase-08-app-integration.md) | Chạy thật trong OD (nút Run) cho Remiel. Mỗi lần sửa mã phải khởi động lại OD (khoảng 13 lần ngày 2026-12-05). |
-| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; Nangong `nangong_tycoon` đã xong main quest qua plugin và được owner xác nhận `[已办]大富翁南宫羽` / `委托已完成` ở MESSAGE tab sau reset. Còn thiếu: finalize progress Nangong trong plugin, Lucia live, Trust-rank/smiley, thẻ Type A, ngắt có chủ đích, servo sign, nav_blocked_memory. |
+| 9 | [Live verification](./phase-09-live-verification.md) | Một thẻ Type B (Remiel) xong qua plugin; Nangong `nangong_tycoon` đã xong main quest qua plugin và được owner xác nhận `[已办]大富翁南宫羽` / `委托已完成` ở MESSAGE tab sau reset. Type A Trust-rank của Remiel (`[信赖]传奇的日常`) đã được owner chạy tay và capture một lần 2026-12-06, nhưng plugin chưa implement. Còn thiếu: finalize progress Nangong trong plugin, Lucia live, Trust-rank/smiley trong plugin, Type A trong plugin, ngắt có chủ đích, servo sign, nav_blocked_memory. |
 | 10 | [Profile import/export (optional)](./phase-10-profile-import-export.md) | Deferred (optional) |
 | 11 | [Legacy seam wiring](./phase-11-legacy-seam.md) | Blocked (needs legacy invite click fix merged on main; re-check if it is a misunderstanding of the type-B contact card) |
 
@@ -189,7 +189,8 @@ Thứ tự lõi: 1 → 2 → (3 ‖ 5) → 4 (cần 3) → 6 (cần 3,4,5) → 7
 
 ## Bằng chứng live 2026-12-06
 
-Xem chi tiết trong `plans/reports/observation-261206-nangong-plugin-live.md`.
+Xem chi tiết trong `plans/reports/observation-261206-nangong-plugin-live.md` và `plans/reports/observation-261206-remiel-trust-typeA-live.md`.
+
 
 - `ee4b6701` là run Nangong đầu tiên đi qua approach/dialogue/free-walk/exit bằng plugin. Approach thứ hai dừng `focused` sau 2 xung; plugin bấm interact đúng một lần tại `(1577,803)`.
 - Run vẫn kết thúc `unexpected_screen` vì sau `确认` game có một khung hoàn toàn đen trong lúc teleport/transition. `96f5ce1` xử lý khung đen này offline trong post-confirm wait loop; chưa có run live sau sửa.
