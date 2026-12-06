@@ -152,3 +152,9 @@ def load_bundled_profiles() -> dict[str, QuestProfile]:
     """加载邀约同行运行器使用的默认档案；无对话步骤的 Trust 专用档案不进入邀约扫描。"""
     profiles = load_profile_directory(Path(__file__).parent / 'profiles')
     return {event_id: profile for event_id, profile in profiles.items() if profile.steps}
+
+
+def load_trust_profiles() -> dict[str, QuestProfile]:
+    """按文件顺序加载所有带 trust_task 的随包档案，包括 Trust 专用无对话档案。"""
+    profiles = load_profile_directory(Path(__file__).parent / 'profiles')
+    return {event_id: profile for event_id, profile in profiles.items() if profile.trust_task is not None}

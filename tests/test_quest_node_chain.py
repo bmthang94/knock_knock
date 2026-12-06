@@ -89,6 +89,7 @@ class FakeConfig:
     quest_allow_imported = False
     quest_dry_run = False
     quest_perception_probe = False
+    trust_task_enabled = False
     file_path = 'knock_knock_mac.yml'
 
 
@@ -140,8 +141,12 @@ def test_next_node_exact_status_wins_over_legacy_fallback() -> None:
         return fallback
 
     assert next_name(chain.NODE_TRANSPORT, chain.STATUS_COMPANION_MODE) == chain.NODE_RUN
+    assert next_name(chain.NODE_TRANSPORT, chain.STATUS_TRUST_TASK) == chain.NODE_TRUST_RUN
     assert next_name(chain.NODE_TRANSPORT, chain.STATUS_STOP) == chain.NODE_STOP
     assert next_name(chain.NODE_TRANSPORT, None) == '唤出 knock knock'
+    assert chain.next_node(chain.NODE_TRANSPORT, chain.STATUS_TRUST_TASK) == chain.NODE_TRUST_RUN
+    assert chain.next_node(chain.NODE_TRUST_RUN, chain.STATUS_RUN_DONE) == chain.NODE_END
+    assert chain.next_node(chain.NODE_TRUST_RUN, chain.STATUS_STOP) == chain.NODE_STOP
 
 
 def test_transport_disabled_calls_legacy_transport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -401,3 +406,113 @@ def test_quest_confirm_node_real_scan_closes_done_with_at_most_open_click(tmp_pa
     if game.clicks:
         assert abs(game.clicks[0][0] - 1417) <= 25 and abs(game.clicks[0][1] - 901) <= 25
     assert controller.drags == []
+
+
+def test_trust_task_edge_annotations_exist_alongside_legacy_edges() -> None:
+    nodes, edges, _rich = network()
+    assert chain.NODE_TRUST_RUN in nodes
+    for edge in chain.TRUST_TASK_EDGES:
+        assert edge in edges
+    # flag-independent graph additions do not remove or rewrite quest-only/legacy edges.
+    for edge in chain.QUEST_ONLY_EDGES:
+        assert edge in edges
+    assert (chain.NODE_TRANSPORT, None, '唤出 knock knock') in edges
+
+
+def test_transport_trust_task_mode_no_transport_no_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode(*args, **kwargs):
+        raise AssertionError('trust task 不应 Transport')
+
+    monkeypatch.setattr(app_module, 'Transport', explode)
+    cfg = FakeConfig()
+    cfg.trust_task_enabled = True
+    app, controller = make_app(tmp_path, cfg)
+    result = app.transport_to_video_store()
+    assert result.status == chain.STATUS_TRUST_TASK
+    assert controller.clicks == [] and controller.drags == [] and controller.keys == []
+
+
+@pytest.mark.parametrize('mode', ['quest', 'ben', 'learn', 'clock'])
+def test_transport_trust_task_conflicts_stop_before_any_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    monkeypatch.setattr(app_module, 'Transport', lambda *a, **k: (_ for _ in ()).throw(AssertionError('不应 Transport')))
+    cfg = FakeConfig()
+    cfg.trust_task_enabled = True
+    if mode == 'quest':
+        cfg.quest_runner_enabled = True
+    elif mode == 'ben':
+        cfg.ben_trust_enabled = True
+    elif mode == 'learn':
+        cfg.trust_learn_enabled = True
+    else:
+        cfg.trust_clock_check_enabled = True
+    app, controller = make_app(tmp_path, cfg)
+    result = app.transport_to_video_store()
+    assert result.status == chain.STATUS_STOP
+    assert app._quest_stop_code is ReasonCode.CONFIG_CONFLICT
+    assert controller.clicks == [] and controller.drags == [] and controller.keys == []
+
+
+def test_trust_task_node_dry_run_sends_no_input_and_writes_runlog(tmp_path: Path) -> None:
+    cfg = FakeConfig()
+    cfg.trust_task_enabled = True
+    cfg.quest_dry_run = True
+    app, controller = make_app(tmp_path, cfg)
+    result = app.trust_task_run_node()
+    assert result.status == chain.STATUS_STOP
+    assert app._quest_stop_code is ReasonCode.DRY_RUN
+    assert controller.clicks == [] and controller.drags == [] and controller.keys == []
+    path = tmp_path / 'quest_runs' / f'{app._quest_run_id}.jsonl'
+    assert path.is_file()
+    text = path.read_text(encoding='utf-8')
+    assert '"kind": "run_start"' in text
+    assert '"kind": "run_result"' in text
+    assert '"dry_run": true' in text
+
+
+def test_trust_task_node_progress_unreadable_and_profile_invalid_stop(tmp_path: Path) -> None:
+    cfg = FakeConfig()
+    cfg.trust_task_enabled = True
+    app, _controller = make_app(tmp_path, cfg)
+    (tmp_path / 'quest_progress.json').write_text('{{bad json', encoding='utf-8')
+    result = app.trust_task_run_node()
+    assert result.status == chain.STATUS_STOP
+    assert app._quest_stop_code is ReasonCode.PROGRESS_UNREADABLE
+
+    app2, _controller2 = make_app(tmp_path / 'empty', cfg)
+    cfg.quest_character_ids = ['nobody']
+    app2.config = cfg
+    result = app2.trust_task_run_node()
+    assert result.status == chain.STATUS_STOP
+    assert app2._quest_stop_code is ReasonCode.PROFILE_INVALID
+
+
+def test_trust_task_node_continues_after_none_but_never_after_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[object] = []
+
+    class FakeTrustRunner:
+        queue: list[ReasonCode] = []
+
+        def __init__(self, *args, **kwargs):
+            created.append(self)
+
+        def run(self, profile):
+            code = self.queue.pop(0)
+            return RunResult('r', profile.character_id, profile.trust_task.event_id, code)
+
+    monkeypatch.setattr(app_module, 'TrustTaskRunner', FakeTrustRunner)
+    cfg = FakeConfig()
+    cfg.trust_task_enabled = True
+
+    FakeTrustRunner.queue = [ReasonCode.TRUST_TASK_NONE, ReasonCode.COMPLETED]
+    app, _controller = make_app(tmp_path / 'done', cfg)
+    result = app.trust_task_run_node()
+    assert result.status == chain.STATUS_RUN_DONE
+    assert len(created) == 2
+
+    created.clear()
+    FakeTrustRunner.queue = [ReasonCode.SCHEDULE_NOT_REACHED, ReasonCode.COMPLETED]
+    app, _controller = make_app(tmp_path / 'stop', cfg)
+    result = app.trust_task_run_node()
+    assert result.status == chain.STATUS_STOP
+    assert app._quest_stop_code is ReasonCode.SCHEDULE_NOT_REACHED
+    assert len(created) == 1

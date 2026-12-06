@@ -77,7 +77,7 @@ def test_network_is_superset(tmp_path):
     assert not missing_edges, f'缺失边 {missing_edges}'
     # 新增的节点只能是目标节点
     added = cur_nodes - base_nodes
-    assert all(n.startswith(('目标-', '学习-', '时钟-', '同行-')) for n in added), f'非目标/学习/时钟新增节点 {added}'
+    assert all(n.startswith(('目标-', '学习-', '时钟-', '同行-', '信赖任务-')) for n in added), f'非目标/学习/时钟新增节点 {added}'
 
 
 def _make_app(module, tmp_path, ocr_items):

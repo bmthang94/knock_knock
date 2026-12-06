@@ -12,12 +12,14 @@ from .errors import REASON_GROUPS, ReasonCode, ReasonGroup
 from .runlog import RunSummary
 
 NODE_RUN = '同行-运行'
+NODE_TRUST_RUN = '信赖任务-运行'
 NODE_CONFIRM = '同行-确认'
 NODE_STOP = '同行-停止'
 NODE_END = '结束'
 NODE_TRANSPORT = '传送到录像店'
 
 STATUS_COMPANION_MODE = '同行模式'
+STATUS_TRUST_TASK = '信赖任务'
 STATUS_TO_COMPANION = '转同行'
 STATUS_RUN_DONE = '同行完成'
 STATUS_CONFIRM_DONE = '同行已确认'
@@ -37,6 +39,13 @@ QUEST_ONLY_EDGES: tuple[tuple[str, str, str], ...] = (
 
 # 接缝：legacy 节点以 `转同行` 状态离开时进入 `同行-运行`；真实边由 phase-11 才接
 SEAM_STATUS = STATUS_TO_COMPANION
+
+# Trust 日程任务入口是独立模式；不经过 legacy/同行确认链。
+TRUST_TASK_EDGES: tuple[tuple[str, str, str], ...] = (
+    (NODE_TRANSPORT, STATUS_TRUST_TASK, NODE_TRUST_RUN),
+    (NODE_TRUST_RUN, STATUS_RUN_DONE, NODE_END),
+    (NODE_TRUST_RUN, STATUS_STOP, NODE_STOP),
+)
 
 _STOP_GROUPS = frozenset({
     ReasonGroup.RETRY_ONCE,
@@ -59,6 +68,11 @@ GUIDANCE: dict[ReasonCode, str] = {
     ReasonCode.UNEXPECTED_SCREEN: '画面不在预期内；请回到大世界后再跑',
     ReasonCode.CONSUME_TEXT: '画面出现消耗/付费字样，已拒绝点击；请手动处理',
     ReasonCode.FORBIDDEN_SCREEN: '画面被禁点；请手动回到大世界',
+    ReasonCode.TRUST_TASK_NONE: '日程里没有对应的 [信赖] 任务；这不是错误，可能今天还没加入日程或已经完成',
+    ReasonCode.TRUST_TASK_AMBIGUOUS: '日程里有多个同名 [信赖] 任务；请手动只保留/追踪一个后再跑',
+    ReasonCode.SCHEDULE_NOT_REACHED: '打不开日程画面；请回到大世界后再跑',
+    ReasonCode.SKIP_NOT_CONFIRMED: '跳过剧情确认框里的任务名不匹配；为避免跳错剧情已停手',
+    ReasonCode.REWARD_LABEL_MISMATCH: '信赖奖励档位与档案不一致；未领取该奖励，请人工核对',
 }
 
 
@@ -82,6 +96,7 @@ class QuestSettings:
     nav_route_dots: bool = False
     nav_blocked_memory: bool = False
     nav_camera_face: bool = False
+    trust_task_enabled: bool = False
 
 
 def parse_character_ids(value: Any) -> tuple[str, ...]:
@@ -119,14 +134,19 @@ def read_settings(config: Any) -> QuestSettings:
         nav_route_dots=bool(get('nav_route_dots', False)),
         nav_blocked_memory=bool(get('nav_blocked_memory', False)),
         nav_camera_face=bool(get('nav_camera_face', False)),
+        trust_task_enabled=bool(get('trust_task_enabled', False)),
     )
 
 
 def settings_conflict(settings: QuestSettings, *, ben: bool, learn: bool, clock: bool) -> bool:
-    """quest 开着又和 Ben/学习/时钟之一同开，或 dry-run 与 probe 同开 ⇒ 冲突。"""
-    if not settings.enabled:
+    """任一 quest 模式与 Ben/学习/时钟同开、两种 quest 模式互开，或 dry-run 与 probe 同开 ⇒ 冲突。"""
+    if not (settings.enabled or settings.trust_task_enabled):
         return False
-    return ben or learn or clock or (settings.dry_run and settings.perception_probe)
+    return (
+        (settings.enabled and settings.trust_task_enabled)
+        or ben or learn or clock
+        or (settings.dry_run and settings.perception_probe)
+    )
 
 
 # ---------------------------------------------------------------- 路由
@@ -160,7 +180,7 @@ def next_node(node: str, status: str | None, *, seam: bool = False) -> str | Non
 
     seam 只对 legacy 节点生效：非 quest 节点以 `转同行` 离开 ⇒ `同行-运行`。
     """
-    for src, st, dst in QUEST_ONLY_EDGES:
+    for src, st, dst in (*QUEST_ONLY_EDGES, *TRUST_TASK_EDGES):
         if src == node and st == status:
             return dst
     if seam and status == SEAM_STATUS and node not in (NODE_RUN, NODE_CONFIRM, NODE_STOP):

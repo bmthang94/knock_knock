@@ -103,12 +103,13 @@ from .trust.textnorm import contains as trust_contains, equals as trust_equals, 
 from .quest import chain as quest_chain
 from .quest.adapter import make_quest_ports
 from .quest.errors import ReasonCode
-from .quest.profile_loader import ProfileInvalid, load_bundled_profiles
+from .quest.profile_loader import ProfileInvalid, load_bundled_profiles, load_trust_profiles
 from .quest.ports import QuestPorts
 from .quest.profiles import QuestProfile
 from .quest.progress import QuestProgressStore, quest_progress_path
 from .quest.navigator import NavConfig
 from .quest.runner import QuestConfig, confirm_contacts
+from .quest.trust_task import TrustTaskRunner
 from .quest.runlog import QuestRunLog, RunResult, RunSummary, RunlogUnwritable, run_logged
 
 def _file_sha(path: str) -> str:
@@ -952,6 +953,15 @@ class KnockKnockApp(ZApplication):
         开门就能按 Q。
         """
         settings = self._quest_settings()
+        if settings.trust_task_enabled:
+            if quest_chain.settings_conflict(
+                settings,
+                ben=self._trust_profile is not None,
+                learn=self._learn_mode(),
+                clock=self._clock_mode(),
+            ):
+                return self._quest_stop(ReasonCode.CONFIG_CONFLICT)
+            return self.round_success(status=quest_chain.STATUS_TRUST_TASK)
         if settings.enabled:
             if quest_chain.settings_conflict(
                 settings,
@@ -1422,6 +1432,68 @@ class KnockKnockApp(ZApplication):
         text = ','.join(result.status.value for result in summary.results) or 'empty'
         return self.round_success(status=status, data=text)
 
+    @node_from(from_name=quest_chain.NODE_TRANSPORT, status=quest_chain.STATUS_TRUST_TASK)
+    @operation_node(name=quest_chain.NODE_TRUST_RUN, screenshot_before_round=False)
+    def trust_task_run_node(self) -> OperationRoundResult:
+        """跑 Trust 日程任务；独立入口，绝不 Transport，也不触碰 legacy 邀约节点。"""
+        if self._trust_input_blocked():
+            return self._quest_stop(ReasonCode.USER_STOP)
+        settings = self._quest_settings()
+        store = self._quest_store()
+        if store.load_error:
+            return self._quest_stop(ReasonCode.PROGRESS_UNREADABLE)
+        try:
+            profiles = self._trust_task_profiles(settings)
+        except ProfileInvalid:
+            return self._quest_stop(ReasonCode.PROFILE_INVALID)
+        if not profiles:
+            return self._quest_stop(ReasonCode.PROFILE_INVALID)
+
+        log_handle = QuestRunLog(self._quest_base_dir(), self._quest_run_id)
+        try:
+            log_handle.start(dry_run=settings.dry_run)
+        except RunlogUnwritable:
+            return self._quest_stop(ReasonCode.RUNLOG_UNWRITABLE)
+        try:
+            wrapped = log_handle.wrap_ports(self._quest_ports())
+            config = QuestConfig(
+                dry_run=settings.dry_run,
+                nav=NavConfig(
+                    use_route_dots=settings.nav_route_dots,
+                    use_blocked_memory=settings.nav_blocked_memory,
+                    use_camera_face=settings.nav_camera_face,
+                    face_before_interact=getattr(settings, 'nav_face_before_interact', True),
+                ),
+            )
+            results: list[RunResult] = []
+            for profile in profiles.values():
+                runner = TrustTaskRunner(
+                    wrapped,
+                    store,
+                    run_id=self._quest_run_id,
+                    config=config,
+                    on_event=log_handle.on_event,
+                )
+                result = runner.run(profile)
+                results.append(result)
+                if quest_chain.is_stop_code(result.status):
+                    break
+            summary = log_handle.finish(RunSummary(
+                self._quest_run_id,
+                tuple(results),
+                dry_run=settings.dry_run,
+            ))
+        except BaseException:
+            log_handle.close()
+            raise
+
+        self._quest_summary = summary
+        status, code = quest_chain.run_status(summary)
+        if code is not None:
+            return self._quest_stop(code)
+        text = ','.join(result.status.value for result in summary.results) or 'empty'
+        return self.round_success(status=status, data=text)
+
     @node_from(from_name=quest_chain.NODE_RUN, status=quest_chain.STATUS_RUN_DONE)
     @operation_node(name=quest_chain.NODE_CONFIRM, screenshot_before_round=False)
     def quest_confirm_node(self) -> OperationRoundResult:
@@ -1485,6 +1557,7 @@ class KnockKnockApp(ZApplication):
 
     @node_from(from_name=quest_chain.NODE_TRANSPORT, status=quest_chain.STATUS_STOP)
     @node_from(from_name=quest_chain.NODE_RUN, status=quest_chain.STATUS_STOP)
+    @node_from(from_name=quest_chain.NODE_TRUST_RUN, status=quest_chain.STATUS_STOP)
     @node_from(from_name=quest_chain.NODE_CONFIRM, status=quest_chain.STATUS_STOP)
     @operation_node(name=quest_chain.NODE_STOP, screenshot_before_round=False)
     def quest_stop_node(self) -> OperationRoundResult:
@@ -1505,6 +1578,7 @@ class KnockKnockApp(ZApplication):
     @node_from(from_name='完成后换人', status='已完成邀约次数')
     @node_from(from_name='完成后换人', status='已扫描到上限')
     @node_from(from_name=quest_chain.NODE_CONFIRM, status=quest_chain.STATUS_CONFIRM_DONE)
+    @node_from(from_name=quest_chain.NODE_TRUST_RUN, status=quest_chain.STATUS_RUN_DONE)
     @operation_node(name='结束', screenshot_before_round=False)
     def finish(self) -> OperationRoundResult:
         """收工：先把残留弹窗点掉，再点右上角 X 关界面。
@@ -2108,6 +2182,18 @@ class KnockKnockApp(ZApplication):
         if not settings.character_ids:
             return profiles
         # TODO phase-10: quest_allow_imported 的导入档案加载器
+        wanted = set(settings.character_ids)
+        return {
+            event_id: profile
+            for event_id, profile in profiles.items()
+            if profile.character_id in wanted
+        }
+
+    def _trust_task_profiles(self, settings: quest_chain.QuestSettings) -> dict[str, QuestProfile]:
+        """Trust 日程任务档案按 character_id 过滤；空过滤 = 全部。"""
+        profiles = load_trust_profiles()
+        if not settings.character_ids:
+            return profiles
         wanted = set(settings.character_ids)
         return {
             event_id: profile
