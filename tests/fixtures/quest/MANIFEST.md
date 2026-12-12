@@ -11,6 +11,11 @@ Tạo ngày 2026-12-03 ICT bởi Phase 1 (Dev). Nguồn tất cả: bằng chứ
 - Kiểm: `rg -n '[0-9]{9,}' tests/fixtures/quest` rỗng (không cần ngoại lệ hash; không có hash nào trong thư mục này). Không còn chuỗi UID thật nào và không còn đường dẫn tuyệt đối trong thư mục (đã quét cả hai).
 - Ảnh gốc chưa che (`.debug/zzz_od_mcp/screenshot/` của repo OD và `.od-test/evidence/` các ảnh không có hậu tố `masked`) KHÔNG được chép vào đây.
 
+The 30 Lucia and Nangong full-frame fixtures listed below were restored from
+their documented archived sources. Their pixels outside the mask match the
+sources exactly, and the masked rectangle is black. The additional historical
+frames use the same mask; their OCR fixtures exclude identifier-bearing rows.
+
 ## Baseline trước Phase 1
 
 - HEAD `5caab7c`, branch `knock-trust-ben`; cây làm việc có sửa đổi chưa commit có chủ đích (26 dòng `git status --short`, xem báo cáo `plans/reports/verification-*-quest-phase1.md`).
