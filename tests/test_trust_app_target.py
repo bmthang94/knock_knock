@@ -142,9 +142,8 @@ def contact_items(rows: list[tuple[str, str, int]]) -> list[Item]:
 def test_module_origin():
     import knock_knock_mac.app as app_mod
     import knock_knock_mac.trust as trust_mod
-    assert str(CHECKOUT_ROOT) in str(app_mod.__file__)
-    assert str(CHECKOUT_ROOT) in str(trust_mod.__file__)
-    assert 'plugins' not in str(app_mod.__file__)
+    assert Path(app_mod.__file__).resolve() == CHECKOUT_ROOT / 'knock_knock_mac' / 'app.py'
+    assert Path(trust_mod.__file__).resolve() == CHECKOUT_ROOT / 'knock_knock_mac' / 'trust' / '__init__.py'
 
 
 def store_of(app) -> ProgressStore:

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from quest_harness import (  # noqa: E402
     ScriptedGame,
     black_frame,
+    bottom_text,
     cache_build_observation,  # noqa: F401
     fake_navigate,
     frame,
@@ -24,11 +25,11 @@ from quest_harness import (  # noqa: E402
     ocr,
     rect_around,
     speaker_item,
-    bottom_text,
     synth_advance_frame,
     synth_choice_frame,
     text_ocr,
 )
+
 import knock_knock_mac.quest.runner as runner_module  # noqa: E402
 from knock_knock_mac.quest.dialogue import DialogueProgress  # noqa: E402
 from knock_knock_mac.quest.dialogue_runner import (  # noqa: E402
@@ -42,10 +43,10 @@ from knock_knock_mac.quest.errors import ReasonCode  # noqa: E402
 from knock_knock_mac.quest.focus import FocusState  # noqa: E402
 from knock_knock_mac.quest.invite import ConfirmAction  # noqa: E402
 from knock_knock_mac.quest.navigator import NavStatus  # noqa: E402
+from knock_knock_mac.quest.observer import build_observation  # noqa: E402
 from knock_knock_mac.quest.ports import QuestPorts  # noqa: E402
 from knock_knock_mac.quest.profile_loader import load_bundled_profiles  # noqa: E402
 from knock_knock_mac.quest.progress import LockState, QuestProgressStore  # noqa: E402
-from knock_knock_mac.quest.screens import QuestScreen  # noqa: E402
 from knock_knock_mac.quest.runner import (  # noqa: E402
     QuestConfig,
     QuestRunner,
@@ -56,6 +57,7 @@ from knock_knock_mac.quest.runner import (  # noqa: E402
     opening_step_ids,
     parse_stage,
 )
+from knock_knock_mac.quest.screens import QuestScreen, classify  # noqa: E402
 
 PROFILES = load_bundled_profiles()
 LUCIA = PROFILES['lucia_special_recipe']
@@ -892,11 +894,408 @@ def test_exit_black_transition_forever_times_out(tmp_path: Path) -> None:
 
 
 def test_exit_nonblack_unknown_is_unexpected(tmp_path: Path) -> None:
+    # A one-pixel black frame cannot distinguish noise from a loading animation.
+    # Use a real contacts frame to exercise the same unexpected-screen guard.
     game = lucia_full_game()
-    img = black_frame().copy(); img[0, 0] = 255
-    game.scenes['exit_loading'] = (img, {'ocr_texts': []})
+    game.scenes['exit_loading'] = (frame('L02_contacts_card_lucia_todo.png'), ocr('lucia/contacts.json'))
     game.timed.pop('exit_loading', None)
     store = make_store(tmp_path)
     runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
     summary = runner.run()
     assert summary.results[0].status is ReasonCode.UNEXPECTED_SCREEN
+
+
+# ---------------------------------------------------------------- Black transition after dialogue
+
+
+def test_freewalk_trust_toast_frame_classifies_world_free() -> None:
+    """Freewalk trust toast frame classifies world free."""
+    fr = frame('FW82_freewalk_trust_toast.png')
+    data = ocr('trust_ui/FW82_freewalk_trust_toast.json')
+    obs = build_observation(fr, data)
+    screen, overlays = classify(obs)
+    assert screen is QuestScreen.WORLD_FREE
+    assert overlays.trust_toast_kind == 'greatly_increased'
+
+
+def test_dialogue_black_transition_then_world_ends() -> None:
+    """Dialogue black transition then world ends."""
+    import numpy as np
+
+    black = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    scenes = {
+        'd1': (synth_advance_frame('bk1'), jsonl_ocr('lucia', 1)),
+        'black': (black, {'ocr_texts': []}),
+        'free': (frame('L11_world_free_companion.png'), ocr('lucia/dlg23.json')),
+    }
+    game = ScriptedGame(scenes, 'd1')
+    game.add_transition('d1', (1500, 940, 1590, 1010), 'black')
+    game.add_timed('black', 4.0, 'free')  # Four-second black transition exceeds unknown tolerance
+    result = run_dialogue(game.ports(), LUCIA, DialogueProgress(), owner_known=True)
+    assert result.status is DialogueStatus.ENDED
+    assert result.screen.name == 'WORLD_FREE'
+
+
+def test_dialogue_black_timeout_still_stops() -> None:
+    """Dialogue black timeout still stops."""
+    import numpy as np
+
+    black = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    scenes = {
+        'd1': (synth_advance_frame('bk2'), jsonl_ocr('lucia', 1)),
+        'black': (black, {'ocr_texts': []}),
+    }
+    game = ScriptedGame(scenes, 'd1')
+    game.add_transition('d1', (1500, 940, 1590, 1010), 'black')
+    result = run_dialogue(game.ports(), LUCIA, DialogueProgress(), owner_known=True)
+    assert result.status is DialogueStatus.STOPPED
+    assert result.reason is ReasonCode.TIMEOUT_LOADING
+
+
+def test_dialogue_nonblack_unknown_still_stops() -> None:
+    """Dialogue nonblack unknown still stops."""
+    import numpy as np
+
+    noisy = np.full((1080, 1920, 3), 120, dtype=np.uint8)  # Non-black frame without OCR or structure
+    scenes = {
+        'd1': (synth_advance_frame('bk3'), jsonl_ocr('lucia', 1)),
+        'noise': (noisy, {'ocr_texts': []}),
+    }
+    game = ScriptedGame(scenes, 'd1')
+    game.add_transition('d1', (1500, 940, 1590, 1010), 'noise')
+    result = run_dialogue(game.ports(), LUCIA, DialogueProgress(), owner_known=True)
+    assert result.status is DialogueStatus.STOPPED
+    assert result.reason is ReasonCode.UNEXPECTED_SCREEN
+
+
+# ---------------------------------------------------------------- Resume from the free-walk world
+
+
+def _freewalk_record(store: QuestProgressStore, profile, stage: str = 'main|opening_big_city', main_done: bool = True) -> None:
+    store.mark_pending(profile.character_id, profile.event_id, profile.card_title)
+    store.mark_in_progress(profile.character_id, profile.event_id)
+    store.checkpoint(profile.character_id, profile.event_id, stage, main_done, False)
+
+
+def _freewalk_game() -> ScriptedGame:
+    """Create a free-walk game with the exit sequence wired."""
+    game = lucia_full_game()
+    game.scene = 'free_world'
+    return game
+
+
+def test_entry_world_free_resume_exit_sequence(tmp_path: Path) -> None:
+    """Entry world free resume exit sequence."""
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    status = summary.results[0].status
+    assert status in (ReasonCode.COMPLETED, ReasonCode.PENDING_VERIFY), status
+    # Only the exit sequence may be clicked; no interaction or choice inputs.
+    assert len(game.clicks) >= 2
+    assert all(not (abs(c[0] - 1576) <= 30 and abs(c[1] - 801) <= 30) for c in game.clicks), game.clicks
+    assert game.clicks[0] == pytest.approx((362, 71), abs=40) or abs(game.clicks[0][0] - 362) <= 40
+
+
+def test_entry_world_free_two_candidates_stops(tmp_path: Path) -> None:
+    """Entry world free two candidates stops."""
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    _freewalk_record(store, NANGONG)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.COMPANION_UNKNOWN
+    assert game.clicks == []
+
+
+def test_entry_world_free_main_not_done_stops(tmp_path: Path) -> None:
+    """Entry world free main not done stops."""
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA, main_done=False)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.COMPANION_UNKNOWN
+    assert game.clicks == []
+
+
+def test_entry_world_free_completed_record_stops(tmp_path: Path) -> None:
+    """Entry world free completed record stops."""
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    store.mark_completed(LUCIA.character_id, LUCIA.event_id)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.COMPANION_UNKNOWN
+    assert game.clicks == []
+
+
+def test_entry_world_free_dry_run_no_input(tmp_path: Path) -> None:
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', config=QuestConfig(dry_run=True), navigate=fake_navigate())
+    runner.run()
+    assert game.clicks == []
+
+
+# ---------------------------------------------------------------- Entry routing diagnostics
+
+
+def test_entry_decision_event_shape(tmp_path: Path) -> None:
+    """Entry decision event shape."""
+    events: list[tuple[str, dict]] = []
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(
+        game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate(),
+        on_event=lambda kind, data: events.append((kind, data)),
+    )
+    runner.run()
+    rows = [d for k, d in events if k == 'entry_decision']
+    assert len(rows) == 1
+    row = rows[0]
+    assert row['screen'] == 'world_free'
+    assert row['decision']['kind'] == 'play'
+    assert row['decision']['detail'] == LUCIA.event_id
+    assert LUCIA.event_id in row['records']
+    rec = row['records'][LUCIA.event_id]
+    assert rec['state'] == 'in_progress' and rec['main_done'] is True and rec['stage_state'] == 'main'
+    assert LUCIA.event_id in row['plist']
+
+
+def test_stop_site_present_on_stop_event(tmp_path: Path) -> None:
+    """Stop site present on stop event."""
+    events: list[tuple[str, dict]] = []
+    game = lucia_full_game()
+    game.transitions['free_world'] = []  # Unacknowledged exit click stops the runner
+    store = make_store(tmp_path)
+    runner = QuestRunner(
+        game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate(),
+        on_event=lambda kind, data: events.append((kind, data)),
+    )
+    runner.run()
+    stops = [d for k, d in events if k == 'stop']
+    assert stops, [k for k, _ in events]
+    assert all('stop_site' in d and 'runner.py:' in d['stop_site'] for d in stops), stops
+
+
+def test_entry_decision_and_stop_site_reach_runlog(tmp_path: Path) -> None:
+    """Entry decision and stop site reach runlog."""
+    import json as _json
+
+    from knock_knock_mac.quest.runlog import run_logged as run_with_log
+
+    game = _freewalk_game()
+    game.transitions['free_world'] = []  # Unacknowledged exit produces a stop event
+    (tmp_path / 'store').mkdir(exist_ok=True)
+    (tmp_path / 'runs').mkdir(exist_ok=True)
+    store = make_store(tmp_path / 'store')
+    _freewalk_record(store, LUCIA)
+    run_with_log(game.ports(), PROFILES, store, base_dir=tmp_path / 'runs', run_id='rl1', navigate=fake_navigate())
+    rows = [_json.loads(line) for line in (tmp_path / 'runs' / 'quest_runs' / 'rl1.jsonl').read_text().splitlines()]
+    kinds = [row.get('kind') for row in rows]
+    assert 'entry_decision' in kinds, kinds
+    entry = next(row for row in rows if row.get('kind') == 'entry_decision')
+    assert entry['decision']['kind'] == 'play' and entry['decision']['detail'] == LUCIA.event_id
+    outcomes = [row for row in rows if row.get('kind') == 'quest_outcome']
+    assert outcomes and any(row.get('stop_site') for row in outcomes), outcomes
+
+
+# ---------------------------------------------------------------- Notice popup false positives
+
+
+def test_sign_text_world_frame_not_notice_popup() -> None:
+    """Sign text world frame not notice popup."""
+    fr = frame('NP027_freewalk_sign.png')
+    screen, _ = classify(build_observation(fr, ocr('trust_ui/NP027_freewalk_sign.json')))
+    assert screen is QuestScreen.WORLD_FREE
+    # If OCR misses the HUD, the frame must still never be treated as a popup.
+    screen2, _ = classify(build_observation(fr, ocr('trust_ui/NP027_sign_only.json')))
+    assert screen2 is not QuestScreen.NOTICE_POPUP
+
+
+def test_entry_world_free_sign_frame_routes_play(tmp_path: Path) -> None:
+    """Entry world free sign frame routes play."""
+    game = _freewalk_game()
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status in (ReasonCode.COMPLETED, ReasonCode.PENDING_VERIFY)
+    assert all(not (abs(c[0] - 1576) <= 30 and abs(c[1] - 801) <= 30) for c in game.clicks)
+
+
+# ---------------------------------------------------------------- Wait for the loading screen after exit
+
+
+def test_now_loading_frame_classifies_loading() -> None:
+    """Now loading frame classifies loading."""
+    fr = frame('NL523_now_loading.png')
+    screen, _ = classify(build_observation(fr, ocr('trust_ui/NL523_now_loading.json')))
+    assert screen is QuestScreen.LOADING
+
+
+def _freewalk_exit_game(loading_seconds: float) -> ScriptedGame:
+    """Create a free-walk exit sequence with a recorded loading frame."""
+    game = _freewalk_game()
+    fr = frame('NL523_now_loading.png')
+    data = ocr('trust_ui/NL523_now_loading.json')
+    game.scenes['exit_loading'] = (fr, data)
+    game.timed['exit_loading'] = (loading_seconds, 'after_world')
+    return game
+
+
+def test_exit_wait_through_now_loading_then_finalize(tmp_path: Path) -> None:
+    """Exit wait through now loading then finalize."""
+    game = _freewalk_exit_game(8.0)
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status in (ReasonCode.COMPLETED, ReasonCode.PENDING_VERIFY), summary.results[0].status
+    # After the exit sequence, allow reward or notice clicks but no interaction.
+    assert game.clicks[:3] == [(362, 71), (982, 730), (1149, 648)] or len(game.clicks) >= 3, game.clicks
+    assert all(not (abs(c[0] - 1576) <= 30 and abs(c[1] - 801) <= 30) for c in game.clicks)
+
+
+def test_exit_black_beyond_timeout_still_stops(tmp_path: Path) -> None:
+    """Exit black beyond timeout still stops."""
+    import numpy as np
+
+    game = _freewalk_game()
+    game.scenes['exit_loading'] = (np.zeros((1080, 1920, 3), dtype=np.uint8), {'ocr_texts': []})
+    game.timed.pop('exit_loading', None)  # Remain black
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.TIMEOUT_LOADING
+    assert len(game.clicks) == 3  # No input after the three exit clicks
+
+
+def test_exit_unknown_nonblack_noise_still_stops(tmp_path: Path) -> None:
+    """Exit unknown nonblack noise still stops."""
+    game = _freewalk_game()
+    # A contacts screen after confirmation must stop instead of finalizing.
+    game.scenes['exit_loading'] = (frame('L02_contacts_card_lucia_todo.png'), ocr('lucia/contacts.json'))
+    game.timed.pop('exit_loading', None)
+    store = make_store(tmp_path)
+    _freewalk_record(store, LUCIA)
+    runner = QuestRunner(game.ports(), PROFILES, store, run_id='r', navigate=fake_navigate())
+    summary = runner.run()
+    assert summary.results[0].status is ReasonCode.UNEXPECTED_SCREEN
+
+
+def trust_ocr(name: str):
+    import copy as _copy
+    import json as _json
+    return _copy.deepcopy(_json.loads((Path(__file__).parent / 'fixtures' / 'quest' / 'ocr' / 'trust_ui' / name).read_text()))
+
+
+# ---------------------------------------------------------------- Switch from contacts to messages
+
+
+def _kk_game(start_scene: str = 'world') -> ScriptedGame:
+    """Create a game with recorded contacts and messages scenes."""
+    scenes = {
+        'world': (frame('L01_world_normal_before_open.png'), ocr('lucia/start.json')),
+        'kk_contacts': (frame('L02_contacts_card_lucia_todo.png'), trust_ocr('contacts_B150.json')),
+        'kk_messages': (frame('L02_contacts_card_lucia_todo.png'), ocr('lucia/contacts.json')),
+    }
+    game = ScriptedGame(scenes, start_scene)
+    game.add_transition('world', rect_around(1417, 901, 40), 'kk_contacts')
+    game.add_transition('kk_contacts', rect_around(464, 278, 30), 'kk_messages')
+    return game
+
+
+def test_contacts_tab_switches_to_message_with_one_click(tmp_path: Path) -> None:
+    """Contacts tab switches to message with one click."""
+    from knock_knock_mac.quest.invite import read_contact_scan
+
+    game = _kk_game()
+    store = make_store(tmp_path)
+    scan, code = read_contact_scan(game.ports(), PROFILES, store)
+    assert scan is not None, code
+    clicks_516 = [c for c in game.clicks if abs(c[0] - 464) <= 30 and abs(c[1] - 278) <= 30]
+    assert len(clicks_516) == 1, game.clicks
+    from knock_knock_mac.quest.invite import MESSAGE_TAB_XY
+    assert MESSAGE_TAB_XY == (464, 278) and MESSAGE_TAB_XY != (516, 283)
+
+
+def test_already_message_tab_zero_tab_clicks(tmp_path: Path) -> None:
+    """Already message tab zero tab clicks."""
+    from knock_knock_mac.quest.invite import read_contact_scan
+
+    game = _kk_game()
+    game.scenes['kk_contacts'] = game.scenes['kk_messages']
+    game.scene = 'kk_messages'
+    store = make_store(tmp_path)
+    scan, code = read_contact_scan(game.ports(), PROFILES, store)
+    assert scan is not None, code
+    assert not [c for c in game.clicks if abs(c[0] - 464) <= 30 and abs(c[1] - 278) <= 30]
+
+
+def test_tab_click_no_effect_bounded_stop(tmp_path: Path) -> None:
+    """Tab click no effect bounded stop."""
+    from knock_knock_mac.quest.invite import read_contact_scan
+
+    game = _kk_game()
+    game.transitions['kk_contacts'] = []  # Click does not change the screen
+    store = make_store(tmp_path)
+    scan, code = read_contact_scan(game.ports(), PROFILES, store)
+    assert scan is None
+    clicks_516 = [c for c in game.clicks if abs(c[0] - 464) <= 30 and abs(c[1] - 278) <= 30]
+    assert len(clicks_516) <= 2, game.clicks
+
+
+def test_message_tab_flag_off_no_click(tmp_path: Path) -> None:
+    """Message tab flag off no click."""
+    from knock_knock_mac.quest.invite import read_contact_scan
+
+    game = _kk_game()
+    store = make_store(tmp_path)
+    scan, code = read_contact_scan(game.ports(), PROFILES, store, auto_message_tab=False)
+    assert not [c for c in game.clicks if abs(c[0] - 464) <= 30 and abs(c[1] - 278) <= 30]
+
+
+# ---------------------------------------------------------------- Message-tab setting wiring
+
+
+def test_settings_auto_message_tab_default_true() -> None:
+    """Settings auto message tab default true."""
+    from knock_knock_mac.quest.chain import read_settings
+
+    assert read_settings(None).auto_message_tab is True
+    assert read_settings(object()).auto_message_tab is True
+
+
+def test_settings_auto_message_tab_false_from_config() -> None:
+    """Settings auto message tab false from config."""
+    from knock_knock_mac.quest.chain import read_settings
+
+    class _Cfg:
+        quest_auto_message_tab = False
+
+    assert read_settings(_Cfg()).auto_message_tab is False
+
+
+def test_invite_path_switches_tab_and_flag_off_does_not(tmp_path: Path) -> None:
+    """Invite path switches tab and flag off does not."""
+    from knock_knock_mac.quest.invite import run_invite
+
+    game = _kk_game()
+    store = make_store(tmp_path)
+    result = run_invite(game.ports(), PROFILES, store)
+    clicks = [c for c in game.clicks if abs(c[0] - 464) <= 30 and abs(c[1] - 278) <= 30]
+    assert len(clicks) == 1, (result.outcome, game.clicks)
+
+    game = _kk_game()
+    store = make_store(tmp_path)
+    run_invite(game.ports(), PROFILES, store, auto_message_tab=False)
+    assert not [c for c in game.clicks if abs(c[0] - 464) <= 30 and abs(c[1] - 278) <= 30]

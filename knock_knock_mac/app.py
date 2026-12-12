@@ -1416,10 +1416,12 @@ class KnockKnockApp(ZApplication):
                 max_quests_per_run=settings.max_quests_per_run,
                 dry_run=settings.dry_run,
                 perception_probe=settings.perception_probe,
+                auto_message_tab=settings.auto_message_tab,
                 nav=NavConfig(
                     use_route_dots=settings.nav_route_dots,
                     use_blocked_memory=settings.nav_blocked_memory,
                     use_camera_face=settings.nav_camera_face,
+                    camera_bearing_enabled=settings.nav_camera_bearing,
                     face_before_interact=getattr(settings, 'nav_face_before_interact', True),
                 ),
             ),
@@ -1459,10 +1461,12 @@ class KnockKnockApp(ZApplication):
             wrapped = log_handle.wrap_ports(self._quest_ports(joystick_screens=(_QS.WORLD_PLAIN,)))
             config = QuestConfig(
                 dry_run=settings.dry_run,
+                auto_message_tab=settings.auto_message_tab,
                 nav=NavConfig(
                     use_route_dots=settings.nav_route_dots,
                     use_blocked_memory=settings.nav_blocked_memory,
                     use_camera_face=settings.nav_camera_face,
+                    camera_bearing_enabled=settings.nav_camera_bearing,
                     face_before_interact=getattr(settings, 'nav_face_before_interact', True),
                 ),
             )
@@ -1524,6 +1528,7 @@ class KnockKnockApp(ZApplication):
                 store,
                 profiles,
                 in_knock_knock=self._in_knock_knock,
+                auto_message_tab=settings.auto_message_tab,
             )
             results: list[RunResult] = []
             for outcome in confirm.outcomes:

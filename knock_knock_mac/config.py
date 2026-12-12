@@ -168,6 +168,15 @@ class KnockKnockConfig(ApplicationConfig):
         self.update('max_quests_per_run', parse_max_quests(new_value))
 
     @property
+    def quest_auto_message_tab(self) -> bool:
+        """Switch from contacts to messages when enabled in the config file."""
+        return bool(self.get('quest_auto_message_tab', True))
+
+    @quest_auto_message_tab.setter
+    def quest_auto_message_tab(self, new_value: bool) -> None:
+        self.update('quest_auto_message_tab', bool(new_value))
+
+    @property
     def quest_allow_imported(self) -> bool:
         """是否允许导入档案（只在配置文件里改，不进设置页；默认关，v1 尚未接导入器）。"""
         return bool(self.get('quest_allow_imported', False))
@@ -229,6 +238,15 @@ class KnockKnockConfig(ApplicationConfig):
     @nav_camera_face.setter
     def nav_camera_face(self, new_value: bool) -> None:
         self.update('nav_camera_face', bool(new_value))
+
+    @property
+    def nav_camera_bearing(self) -> bool:
+        """Allow camera turns based on minimap bearing when explicitly enabled."""
+        return bool(self.get('nav_camera_bearing', False))
+
+    @nav_camera_bearing.setter
+    def nav_camera_bearing(self, new_value: bool) -> None:
+        self.update('nav_camera_bearing', bool(new_value))
 
     @property
     def nav_face_before_interact(self) -> bool:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from ..trust.decisions import OcrItem
@@ -247,7 +247,7 @@ def notice_body_text(items: tuple[OcrItem, ...]) -> str | None:
     """通知弹窗正文：模态带里居中长句（y 450-620，宽 >= 200），无则 None。"""
     candidates = [
         item for item in items
-        if 430 <= item.y <= 620 and 800 <= item.x <= 1120 and len(item.text) >= 10
+        if 430 <= item.y <= 600 and 800 <= item.x <= 1120 and len(item.text) >= 10
         and '信赖' not in item.text and not item.text.lstrip().startswith(('[', '【', '「', '『'))
     ]
     if not candidates:
@@ -355,7 +355,13 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
         and not any(contains(item.text, '取消') for item in items)
         and not any(contains(item.text, '是否') for item in items)
         and not any(880 <= item.x <= 1040 and 340 <= item.y <= 440 and contains(item.text, '获得') for item in items)
+        # The companion HUD rules out a modal; world signs can resemble its text.
+        and not observation.hud_accompany
     )
+
+    if loading:
+        # Ignore spurious continue-arrow matches on the full-screen loading view.
+        observation = replace(observation, continue_arrow=None)
 
     has_choice_rows = bool(observation.option_icon_rows)
     valid_choice = has_choice_rows and choice_rows_valid(observation)
@@ -440,3 +446,15 @@ def classify(observation: QuestObservation) -> tuple[QuestScreen, ScreenOverlays
     if observation.tracker_text is not None or items:
         return QuestScreen.WORLD_PLAIN, overlays
     return QuestScreen.UNKNOWN, overlays
+
+def on_contacts_tab(items: tuple) -> bool:
+    """Require explicit contact-tab evidence from its counter or list label."""
+    return any(
+        contains(item.text, '剩余邀约') or contains(item.text, '全部联系人')
+        for item in items
+    )
+
+
+def on_message_tab_rows(states: tuple) -> bool:
+    """Recognize message rows by their pending or completed card state."""
+    return any(str(getattr(st, 'value', st)) in ('pending', 'done') for st in states)

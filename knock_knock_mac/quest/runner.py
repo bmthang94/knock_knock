@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import inspect
+from pathlib import Path
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Callable, Mapping, Sequence
@@ -32,7 +34,7 @@ from .invite import (
 )
 from ..trust.textnorm import contains
 from .navigator import NavConfig, NavResult, NavStatus, Navigator
-from .observer import QuestObservation, build_observation
+from .observer import QuestObservation, build_observation, _fully_black, _mostly_black
 from .ports import QuestPorts
 from .profiles import QuestProfile
 from .progress import LockConflict, LockState, ProgressUnreadable, QuestProgressStore
@@ -107,6 +109,7 @@ class QuestConfig:
     poll_s: float = 0.5
     skip_hold_s: float = 1.5
     notice_wait_s: float = 4.0
+    auto_message_tab: bool = True
 
 
 def decide_exit_confirm(text: str | Sequence[str], profile: QuestProfile) -> ConfirmDecision:
@@ -152,9 +155,10 @@ def confirm_contacts(
     store: QuestProgressStore,
     profiles: Mapping[str, QuestProfile],
     in_knock_knock: Callable[[Any], bool] | None = None,
+    auto_message_tab: bool = True,
 ) -> ConfirmSummary:
     """打开通讯录做一遍只读扫描：关闭该关的锁，但不点卡片、不邀约、不调 begin_real_run。"""
-    scan, code = read_contact_scan(ports, profiles, store, in_knock_knock)
+    scan, code = read_contact_scan(ports, profiles, store, in_knock_knock, auto_message_tab=auto_message_tab)
     if scan is None:
         return ConfirmSummary((), (), (), code, ())
     return ConfirmSummary(scan.closed, scan.outcomes, scan.warnings, scan.stop, ())
@@ -166,14 +170,6 @@ class _Look:
     obs: QuestObservation
     screen: QuestScreen
     overlays: ScreenOverlays
-
-
-def _fully_black(frame: object) -> bool:
-    """场景切换的全黑帧；非图像或无内容时不当作黑帧。"""
-    try:
-        return bool(frame.max() <= 8)
-    except (AttributeError, ValueError):
-        return False
 
 
 class QuestRunner:
@@ -205,6 +201,7 @@ class QuestRunner:
         self.ports = ports
         self.profiles = profiles
         self.plist = list(profiles.values())
+        self._entry_look: _Look | None = None
         self.store = store
         self.run_id = run_id
         self.in_kk = in_knock_knock
@@ -377,6 +374,46 @@ class QuestRunner:
                 return None
 
     def _entry(self) -> tuple[Any, ...]:
+        """Record the entry screen, progress and routing decision."""
+        action = self._entry_impl()
+        try:
+            look = self._entry_look
+            records = {}
+            for prof in self.plist:
+                try:
+                    rec = self.store.get(prof.character_id, prof.event_id)
+                except Exception:
+                    rec = None
+                if rec is None:
+                    records[prof.event_id] = None
+                else:
+                    try:
+                        stage_state = parse_stage(rec.stage)[0]
+                        stage_value = stage_state.value if stage_state is not None else None
+                    except Exception:
+                        stage_value = None
+                    records[prof.event_id] = {
+                        'state': rec.state.value,
+                        'stage_state': stage_value,
+                        'main_done': bool(rec.main_done),
+                        'trust_seen': bool(rec.trust_seen),
+                    }
+            decision: dict[str, Any] = {'kind': action[0]}
+            if len(action) > 1 and action[1] is not None:
+                decision['detail'] = getattr(action[1], 'event_id', None) or getattr(action[1], 'value', str(action[1]))
+            self._emit(
+                'entry_decision',
+                screen=look.screen.value if look is not None else None,
+                trust_toast_kind=(look.overlays.trust_toast_kind if look is not None else None),
+                plist=[prof.event_id for prof in self.plist],
+                records=records,
+                decision=decision,
+            )
+        except Exception:
+            pass  # Diagnostics must not block routing.
+        return action
+
+    def _entry_impl(self) -> tuple[Any, ...]:
         """首轮进入：处理 decide_resume 不管的入口画面。返回动作元组。"""
         look = self._look()
         if look.screen is QuestScreen.LOADING:
@@ -385,6 +422,7 @@ class QuestRunner:
                 return ('stop', code, None)
             look = self._look()
         screen = look.screen
+        self._entry_look = look
         try:
             if screen in (QuestScreen.DIALOGUE, QuestScreen.CHOICE, QuestScreen.INTERTITLE):
                 candidates = []
@@ -424,6 +462,17 @@ class QuestRunner:
                 ]
                 if len(candidates) == 1:
                     return ('finalize', candidates[0])
+            if screen is QuestScreen.WORLD_FREE:
+                # Resume the exit flow only when exactly one completed-main
+                # record is still in progress at the main or free-walk stage.
+                candidates = [
+                    p for p in self.plist
+                    if (r := self.store.get(p.character_id, p.event_id)) is not None
+                    and r.state is LockState.IN_PROGRESS and r.main_done
+                    and parse_stage(r.stage)[0] in (QuestState.MAIN, QuestState.FREE_WALK)
+                ]
+                if len(candidates) == 1:
+                    return ('play', candidates[0], True, 'free_walk')
         except ProgressUnreadable:
             return ('stop', ReasonCode.PROGRESS_UNREADABLE, None)
         return ('invite',)
@@ -616,7 +665,9 @@ class QuestRunner:
                 return ReasonCode.USER_STOP, trust
             if self._now() - start >= self.cfg.loading_timeout_s:
                 return ReasonCode.TIMEOUT_LOADING, trust
-            if gone.screen is QuestScreen.LOADING or (gone.screen is QuestScreen.UNKNOWN and _fully_black(gone.frame)):
+            # Ignore apparent controls on near-black loading frames; this wait
+            # sends no input and remains bounded by loading_timeout_s.
+            if gone.screen is QuestScreen.LOADING or _fully_black(gone.frame) or _mostly_black(gone.frame):
                 self._warn(ReasonCode.WAIT_LOADING)
                 stable = 0
             elif gone.screen is QuestScreen.WORLD_PLAIN:
@@ -674,7 +725,15 @@ class QuestRunner:
 
     def _result(self, profile: QuestProfile, status: ReasonCode, extra: tuple[ReasonCode, ...] = ()) -> RunResult:
         warnings = tuple(dict.fromkeys((*self.warnings, *extra)))
-        self._emit('stop', character_id=profile.character_id, event_id=profile.event_id, status=status.value)
+        frame = inspect.currentframe()
+        site = 'unknown'
+        try:
+            caller = frame.f_back if frame is not None else None
+            if caller is not None:
+                site = f'{Path(caller.f_code.co_filename).name}:{caller.f_lineno}'
+        finally:
+            del frame
+        self._emit('stop', character_id=profile.character_id, event_id=profile.event_id, status=status.value, stop_site=site)
         return RunResult(self.run_id, profile.character_id, profile.event_id, status, warnings)
 
     # ---------------------------------------------------------------- 单个任务
@@ -911,6 +970,7 @@ class QuestRunner:
                     self._iports, self.profiles, self.store, self.in_kk,
                     done_count=done, max_quests=self.cfg.max_quests_per_run,
                     on_list_read=self._begin_once,
+                    auto_message_tab=self.cfg.auto_message_tab,
                 )
                 if self._begin_error is not None:
                     results.append(RunResult(self.run_id, '', '', self._begin_error))

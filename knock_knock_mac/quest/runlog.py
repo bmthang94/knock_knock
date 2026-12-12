@@ -712,9 +712,18 @@ class QuestRunLog:
             self._write_safe(
                 'quest_outcome',
                 character_id=data.get('character_id', ''),
-                event_id=data.get('event_id', ''),
+                event_id=data.get('event_id'),
                 status=data.get('status'),
+                stop_site=data.get('stop_site'),
             )
+            return
+        if kind == 'entry_decision':
+            # Record routing diagnostics without requiring optional fields.
+            self._write_safe(
+                'entry_decision',
+                **{key: value for key, value in data.items() if key != 'run_id'},
+            )
+            return
 
     def _track(self, data: Mapping[str, Any]) -> None:
         """从 state/checkpoint 事件更新当前档案身份。"""

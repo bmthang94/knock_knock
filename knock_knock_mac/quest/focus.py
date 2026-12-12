@@ -29,8 +29,10 @@ import numpy as np
 from ..trust.decisions import OcrItem
 from ..trust.textnorm import normalize
 
-LABEL_RECT: tuple[int, int, int, int] = (250, 120, 1450, 880)
+LABEL_RECT: tuple[int, int, int, int] = (250, 40, 1450, 880)
 _TRACKER_EXCLUSION: tuple[int, int, int, int] = (0, 130, 470, 340)
+# The upper HUD may contain an NPC name but is never an overhead nameplate.
+_HUD_TOP_EXCLUSION: tuple[int, int, int, int] = (0, 0, 700, 130)
 WHITE_LEVEL = 200
 INTERACT_THRESHOLD = 0.85
 INTERACT_CENTER: tuple[int, int] = (1576, 801)
@@ -96,7 +98,10 @@ def _name_matches(item_text: str, wanted_name: str) -> bool:
         return False
     if len(name) <= 1:
         return item == name
-    return name in item
+    if name not in item:
+        return False
+    # Reject long HUD text that contains a name but is not a nameplate.
+    return len(item) - len(name) <= 2
 
 def find_label(ocr_items: Iterable[OcrItem], names: Sequence[str]) -> tuple[OcrItem | None, bool]:
     """在名牌区里找文字恰好等于 NPC 名的 OCR 项，返回 ``(item, ambiguous)``。
@@ -107,12 +112,12 @@ def find_label(ocr_items: Iterable[OcrItem], names: Sequence[str]) -> tuple[OcrI
     wanted = {name for name in names if normalize(name)}
     left, top, right, bottom = LABEL_RECT
     distinct: list[OcrItem] = []
-    tx1, ty1, tx2, ty2 = _TRACKER_EXCLUSION
+    exclusions = (_TRACKER_EXCLUSION, _HUD_TOP_EXCLUSION)
     for item in ocr_items:
         if not (left <= item.x <= right and top <= item.y <= bottom):
             continue
-        # 左上角任务追踪也常常含有 NPC 名；它不是 NPC 头顶名牌。
-        if tx1 <= item.x <= tx2 and ty1 <= item.y <= ty2:
+        # Exclude the tracker and upper HUD, which may also contain the name.
+        if any(ex1 <= item.x <= ex2 and ey1 <= item.y <= ey2 for ex1, ey1, ex2, ey2 in exclusions):
             continue
         if not any(_name_matches(item.text, name) for name in wanted):
             continue

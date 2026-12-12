@@ -41,6 +41,11 @@
 
 配置存在 `config/<实例>/<分组>/knock_knock_mac.yml`。
 
+For companion quests, `nav_camera_bearing` enables minimap-based camera turns
+and defaults to `false`. `quest_auto_message_tab` switches from contacts to
+the message list when supported by screen evidence and defaults to `true`.
+Both options are configured in the YAML file.
+
 ## 跑之前要确认
 
 - 用一条龙启动器运行（它自带提权）。用非提权的 Python 直接跑，游戏不会有任何反应。

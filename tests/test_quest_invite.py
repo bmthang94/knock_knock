@@ -34,6 +34,7 @@ from knock_knock_mac.quest.invite import (
     match_profile,
     read_card,
     read_contact_rows,
+    rows_from_observation,
     run_invite,
     scan_contacts,
     verify_card,
@@ -42,6 +43,7 @@ from knock_knock_mac.quest.observer import build_observation
 from knock_knock_mac.quest.ports import QuestPorts
 from knock_knock_mac.quest.profile_loader import load_bundled_profiles
 from knock_knock_mac.quest.progress import LockState, QuestProgressStore
+from knock_knock_mac.quest.screens import on_message_tab_rows
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'quest'
 PROFILES = load_bundled_profiles()
@@ -1070,3 +1072,35 @@ def test_await_world_blank_without_progress_is_bounded_unexpected(tmp_path: Path
     assert session.await_world(REMIEL) is ReasonCode.UNEXPECTED_SCREEN
     assert session.clicks == []
     assert game.elapsed >= invite_module.PRE_LOAD_READS
+
+
+def test_video_derived_message_tab_rows_parse() -> None:
+    """Video derived message tab rows parse."""
+    obs = build_observation(frame('V01_message_tab_nangong_done_video.png'), ocr('video/msgtab_f07.json'))
+    rows = rows_from_observation(obs)
+    assert rows, 'no rows parsed from the video-derived message-tab frame'
+    assert on_message_tab_rows(tuple(row.state for row in rows)), [r.preview for r in rows]
+    by_name = {row.name: row for row in rows}
+    assert '南宫羽' in by_name, [r.name for r in rows]
+    # Video compression causes OCR to read an extra 'S' at (326, 377).
+    # The row therefore has an OTHER preview; do not assert it is DONE.
+    # The completed-card text is present in OCR; a game capture may differ.
+    assert by_name['南宫羽'].preview == 'S'
+    assert any('羽毛和太阳一起' in i.text and '已办' in i.text for i in obs.items)
+    assert '卢西娅' in by_name, [r.name for r in rows]
+    assert by_name['卢西娅'].state is RowState.DONE
+    assert '特供食谱' in by_name['卢西娅'].title
+
+
+def test_scan_closes_only_feather_of_two_exit_records(tmp_path: Path) -> None:
+    """Scan closes only feather of two exit records."""
+    store = make_store(tmp_path)
+    for profile in (PROFILES['nangong_tycoon'], PROFILES['nangong_feather_sun']):
+        store.mark_pending(profile.character_id, profile.event_id, profile.card_title)
+        store.mark_in_progress(profile.character_id, profile.event_id)
+        store.checkpoint(profile.character_id, profile.event_id, 'exit|x_choice', main_done=True, trust_seen=False)
+    row = ContactRow('南宫羽', '[已办]羽毛和太阳一起', RowState.DONE, '羽毛和太阳一起', 420, 360)
+    scan = scan_contacts([row], PROFILES.values(), store)
+    assert scan.closed == ('羽毛和太阳一起落下',), scan.closed
+    assert store.state('nangong_yu', 'nangong_feather_sun') is LockState.CLOSED_DONE
+    assert store.state('nangong_yu', 'nangong_tycoon') is LockState.IN_PROGRESS

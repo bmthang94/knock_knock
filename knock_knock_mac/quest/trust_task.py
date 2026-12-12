@@ -13,7 +13,7 @@ from .navigator import NavConfig, NavStatus, Navigator
 from .observer import build_observation
 from .ports import QuestPorts
 from .profiles import QuestProfile
-from .progress import LockConflict, LockState, ProgressUnreadable, QuestProgressStore
+from .progress import TRUST_STAGE_ORDER, LockConflict, LockState, ProgressUnreadable, QuestProgressStore
 from .runner import INTERACT_CLICK, QuestConfig, _Look, _fully_black
 from .runlog import RunResult
 from .screens import (
@@ -33,7 +33,7 @@ WORLD_STABLE_FRAMES = 2
 MAX_REWARD_CLAIMS = 3
 MAX_SKIP_HOLDS = 4
 MAX_NOTICE_POPUPS = 2
-STAGE_ORDER = ('schedule_opened', 'goto_done', 'arrived', 'skipped', 'rewards_claimed', 'closed')
+STAGE_ORDER = TRUST_STAGE_ORDER
 
 
 class _Stop(Exception):
@@ -268,16 +268,18 @@ class TrustTaskRunner:
 
     def _schedule_to_world(self, profile: QuestProfile, event_id: str) -> _Look:
         look = self._open_schedule()
-        self._checkpoint(profile, event_id, 'schedule_opened')
         entries = [
             item for item in schedule_trust_entries(look.obs.items)
             if any(contains(item.text, title) for title in profile.trust_task.title_texts)
         ]
+        # Missing or ambiguous entries must not create or modify progress.
         if not entries:
             raise _Stop(ReasonCode.TRUST_TASK_NONE)
         if len(entries) > 1:
             raise _Stop(ReasonCode.TRUST_TASK_AMBIGUOUS)
         entry = entries[0]
+        self._ensure_progress(profile, event_id)
+        self._checkpoint(profile, event_id, 'schedule_opened')
 
         def detail_confirmed(current: _Look) -> bool:
             return any(
@@ -581,15 +583,23 @@ class TrustTaskRunner:
                 return record.stage or ''
             if record is not None:
                 raise _Stop(ReasonCode.POSSIBLE_PRIOR_INVITE)
-            title = profile.trust_task.title_texts[0]
-            self.store.mark_pending(profile.character_id, event_id, title)
-            self.store.mark_in_progress(profile.character_id, event_id)
+        except ProgressUnreadable:
+            raise _Stop(ReasonCode.PROGRESS_UNREADABLE) from None
+        # Do not create progress until the task is confirmed in the schedule.
+        self._emit('state', character_id=profile.character_id, event_id=event_id, state='trust_task', trust_stage='start')
+        return ''
+
+    def _ensure_progress(self, profile: QuestProfile, event_id: str) -> None:
+        """Create progress after confirming the task; leave existing records intact."""
+        try:
+            if self.store.get(profile.character_id, event_id) is None:
+                title = profile.trust_task.title_texts[0]
+                self.store.mark_pending(profile.character_id, event_id, title)
+                self.store.mark_in_progress(profile.character_id, event_id)
         except ProgressUnreadable:
             raise _Stop(ReasonCode.PROGRESS_UNREADABLE) from None
         except LockConflict:
             raise _Stop(ReasonCode.POSSIBLE_PRIOR_INVITE) from None
-        self._emit('state', character_id=profile.character_id, event_id=event_id, state='trust_task', trust_stage='start')
-        return ''
 
     def run(self, profile: QuestProfile) -> RunResult:
         """跑一个 Trust 日程任务；dry-run 不截图门禁以外、绝不发输入。"""

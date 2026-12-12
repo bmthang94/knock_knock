@@ -83,6 +83,19 @@ LABEL_X_EDGE_HI = 1400.0
 CLOSE_SERVO_MAX_PULSES = 6
 
 
+def bearing_drag_dx(error_deg: float) -> int:
+    """Convert minimap bearing error to drag pixels using the measured direction.
+
+    A positive drag decreases heading, so positive error requires a left drag.
+    The measured model is |deg| ~= 0.57 * (|dx| - 27), clamped to 65–260 px.
+    """
+    if error_deg == 0.0:
+        return 0
+    magnitude = abs(error_deg) / 0.57 + 27.0
+    magnitude = max(65.0, min(260.0, magnitude))
+    return int(round(-magnitude if error_deg > 0 else magnitude))
+
+
 @dataclass(frozen=True)
 class NavConfig:
     """导航参数；默认值来自 Phase 1/3 实测。"""
@@ -152,6 +165,9 @@ class NavConfig:
     close_servo_max_pulses: int = CLOSE_SERVO_MAX_PULSES
     blocked_pulse_px: float = 1.5
     camera_face_min_m: float = 5.0
+    camera_bearing_enabled: bool = False
+    camera_bearing_max_drags: int = 12
+    camera_bearing_min_error_deg: float = 25.0
     feet_center: tuple[float, float] = (960.0, 820.0)
     feet_zone_px: float = 150.0
 
@@ -325,6 +341,10 @@ class Navigator:
         self._pulse_facing_error: float | None = None
         self._pulse_servo_dir: str | None = None
         self._escape_history: list[tuple[float | None, bool]] = []
+        self._camera_drags = 0
+        self._camera_dead_drags = 0
+        self._camera_last_heading: float | None = None
+        self._bearing_error: float | None = None
         self._escape_phase = 'none'
         self._escape_cycles = 0
 
@@ -411,6 +431,8 @@ class Navigator:
                         self._escape_history.append((None if marker.kind != 'inside' else dist_m, focus_present))
                     if len(self._escape_history) > self.cfg.escape_trigger_window * 2:
                         self._escape_history = self._escape_history[-self.cfg.escape_trigger_window * 2:]
+                    if self._camera_bearing_step(rd, marker):
+                        continue
                     if (
                         self.cfg.escape_enabled
                         and self._escape_cycles < self.cfg.escape_max_cycles
@@ -676,8 +698,17 @@ class Navigator:
             if state is not FocusState.ARROWS:
                 break
             arrows_stable += 1
+        if self._camera_last_heading is not None and h_fan is not None:
+            if abs(wrap180(h_fan[0] - self._camera_last_heading)) < 3.0:
+                self._camera_dead_drags += 1
+                if self._camera_dead_drags >= 2:
+                    self._emit(ReasonCode.WAIT_HEADING)
+            else:
+                self._camera_dead_drags = 0
+            self._camera_last_heading = None
         self._event('nav_round', {
             'round_index': self._measure_index,
+
             'pulses': self.pulses,
             'marker': self._marker_fields(marker),
             'marker_distance_px': marker_distance,
@@ -695,6 +726,8 @@ class Navigator:
             'servo_dir': self._servo_dir,
             'route_dots': len(route_dots),
             'escape_phase': self._escape_phase,
+            'camera_bearing_error_deg': self._bearing_error,
+            'camera_drag_count': self._camera_drags,
         })
         return _Round(
             looks=tuple(looks),
@@ -737,6 +770,61 @@ class Navigator:
     def _block_note_pulse(self) -> None:
         if self.cfg.use_blocked_memory:
             self._blocked.note_pulse(self._block_key)
+
+    def _camera_bearing_step(self, rd: _Round, marker: Marker) -> bool:
+        """Turn toward the marker when enabled and no nameplate is visible.
+
+        Require a stable heading and marker, sufficient distance and bearing
+        error, an available drag port, and remaining drag and failure budgets.
+        Return True after a drag so this round does not move the joystick.
+        """
+        if not self.cfg.camera_bearing_enabled or self.ports.camera_drag is None:
+            return False
+        if self._camera_dead_drags >= 2 or self._camera_drags >= self.cfg.camera_bearing_max_drags:
+            return False
+        if rd.states[-1] is not FocusState.ABSENT:
+            return False
+        if rd.h_fan is None or rd.marker_unstable:
+            return False
+        dist_m = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) / PX_PER_M
+        if dist_m <= self.cfg.camera_face_min_m:
+            return False
+        heading = rd.h_fan[0]
+        goal = self._goal_bearing(rd, marker)
+        error = wrap180(goal - heading)
+        self._bearing_error = error
+        if abs(error) <= self.cfg.camera_bearing_min_error_deg:
+            return False
+        dx = bearing_drag_dx(error)
+        ok = bool(self.ports.camera_drag(dx))
+        self._camera_drags += 1
+        self.log.append({
+            'pulse': self.pulses,
+            'kind': 'camera_bearing',
+            'h': heading,
+            'h_est': None,
+            'b': goal,
+            'phi': None,
+            'joy_x2': None,
+            'joy_y2': None,
+            'd_px': None,
+            'theta_move': None,
+            'status': 'sent' if ok else 'failed',
+            'note': f'camera_bearing dx:{dx} error:{error:.1f} heading:{heading:.1f}',
+            'hold': 0.0,
+            'radius': 0.0,
+            'alpha': None,
+            'source': 'camera',
+            'facing_world': self.facing_world,
+            'target_bearing': self.last_target_bearing,
+            'facing_error': self.last_target_bearing and error,
+        })
+        if not ok:
+            raise _Stop(NavStatus.INPUT_FAILED, 'camera_drag')
+        # A heading change below three degrees counts as an ineffective drag.
+        self._camera_last_heading = heading
+        self._sleep(0.25)
+        return True
 
     def _camera_face_step(self, rd: _Round, marker: Marker) -> bool:
         """远距离开关面向目标；发了一次镜头拖动返回 True，本轮不推摇杆。"""

@@ -14,7 +14,7 @@ from .dialogue import DialogueProgress, QuestAction, decide_dialogue
 from .errors import ReasonCode
 from .guard import ClickExpectation, gated_click
 from .invite import SPEAKER_ZONE, intertitle_matches
-from .observer import QuestObservation, build_observation
+from .observer import QuestObservation, _fully_black, build_observation
 from .ports import QuestPorts
 from .profiles import QuestProfile, QuestStepKind
 from .progress import LockConflict, ProgressUnreadable
@@ -228,6 +228,21 @@ class _Loop:
             if look.screen is not QuestScreen.LOADING:
                 return None
 
+    def wait_black(self) -> ReasonCode | None:
+        """Wait through black transition frames until a non-black frame or timeout."""
+        self.signal(ReasonCode.WAIT_LOADING)
+        start = self.clock()
+        while True:
+            if self.stopped():
+                return ReasonCode.USER_STOP
+            if self.clock() - start >= self.cfg.loading_timeout_s:
+                return ReasonCode.TIMEOUT_LOADING
+            self.sleep(self.cfg.poll_s)
+            look = self.look()
+            self.note_toast(look)
+            if not _fully_black(look.frame):
+                return None
+
     def wait_toast_gone(self) -> None:
         """UNKNOWN 帧上有 toast：有界等它消失再分类；超时不挂死，继续用最后一帧。"""
         self.signal(ReasonCode.WAIT_TOAST)
@@ -274,6 +289,7 @@ class _Loop:
         toast_waited = False
         world_streak = 0
         last_world: QuestScreen | None = None
+        seen_dialogue = False
         while True:
             if self.stopped():
                 return self.stop(ReasonCode.USER_STOP)
@@ -305,6 +321,7 @@ class _Loop:
             last_world = None
 
             if screen in (QuestScreen.DIALOGUE, QuestScreen.CHOICE, QuestScreen.INTERTITLE):
+                seen_dialogue = True
                 unknown_streak = 0
                 toast_waited = False
                 code = self.check_owner(look)
@@ -369,6 +386,12 @@ class _Loop:
                 if look.overlays.trust_toast() and not toast_waited:
                     toast_waited = True
                     self.wait_toast_gone()
+                    continue
+                if seen_dialogue and _fully_black(look.frame):
+                    # Black frames after dialogue are transitions, bounded by the loading timeout.
+                    black_code = self.wait_black()
+                    if black_code is not None:
+                        return self.stop(black_code, screen)
                     continue
                 unknown_streak += 1
                 if unknown_streak > self.cfg.unknown_tolerance:

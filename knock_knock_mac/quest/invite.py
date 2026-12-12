@@ -20,7 +20,7 @@ from .observer import QuestObservation, build_observation
 from .ports import QuestPorts
 from .profiles import QuestProfile
 from .progress import LockConflict, LockState, ProgressUnreadable, QuestProgressStore
-from .screens import QuestScreen, classify
+from .screens import QuestScreen, classify, on_contacts_tab, on_message_tab_rows
 
 # 世界里「...」按钮：文档实测 (1417,901)，OD 旧文档写 (1425,892)，相差约 8px，取实拍一侧
 KNOCK_ENTRY: tuple[int, int] = (1417, 901)
@@ -493,6 +493,7 @@ class _Session:
         store: QuestProgressStore,
         in_knock_knock: Callable[[Any], bool] | None,
         on_list_read: Callable[[], None] | None = None,
+        auto_message_tab: bool = True,
     ) -> None:
         missing = [
             n for n in ('screenshot', 'ocr', 'click', 'sleep', 'is_stopped') if getattr(ports, n) is None
@@ -500,6 +501,7 @@ class _Session:
         if missing:
             raise ValueError(f'缺少端口: {missing}')
         self.ports = ports
+        self.auto_message_tab = auto_message_tab
         self.plist = list(profiles.values())
         self.store = store
         self.in_kk = in_knock_knock
@@ -697,6 +699,9 @@ class _Session:
         elif not self._in_list(look):
             return self.stop(ReasonCode.UNEXPECTED_SCREEN)
         rows = rows_from_observation(look.obs)
+        look, rows, tab_code = _ensure_message_rows(self, look, rows)
+        if tab_code is not None:
+            return self.stop(tab_code)
         if not rows:
             return self.stop(ReasonCode.UNEXPECTED_SCREEN)
         if self.on_list_read is not None:
@@ -730,13 +735,61 @@ def run_invite(
     done_count: int = 0,
     max_quests: int = 3,
     on_list_read: Callable[[], None] | None = None,
+    auto_message_tab: bool = True,
 ) -> InviteResult:
     """从任意普通世界（或已打开的通讯录）邀约下一张有档案的 [待办] 卡，直到同行世界稳定两帧。
 
     入口已在对的同行里则跳过邀约（RESUMED）。任何不确定都停手，不补点、不重点。
     `begin_real_run` 不在这里调用，由运行器在首次读通讯录后调用一次。
     """
-    return _Session(ports, profiles, store, in_knock_knock, on_list_read).run(done_count, max_quests)
+    return _Session(ports, profiles, store, in_knock_knock, on_list_read, auto_message_tab).run(done_count, max_quests)
+
+
+# Message tab center, mirrored from screen.py because that module requires OneDragon.
+MESSAGE_TAB_XY = (464, 278)
+
+
+def _ensure_message_rows(
+    session: _Session, look: _Look, rows: list,
+) -> tuple[_Look, list, ReasonCode | None]:
+    """Switch from contacts to messages using at most two acknowledged clicks.
+
+    Require two consecutive message-row observations. Stop on an unfamiliar
+    view or if both clicks leave the contacts tab active.
+    """
+    if not session.auto_message_tab:
+        return look, rows, None
+    if not on_contacts_tab(look.obs.items) or on_message_tab_rows(tuple(row.state for row in rows)):
+        return look, rows, None
+    stable = 0
+    clicks = 0
+    while clicks < 2:
+        code = session.click('switch_message_tab', ClickExpectation(look.screen, None, ()), *MESSAGE_TAB_XY)
+        if code is not None:
+            return look, rows, code
+        clicks += 1
+        stable = 0
+        # Only message rows confirm success; stop on an unfamiliar view.
+        for _ in range(6):
+            look = session.look()
+            rows = rows_from_observation(look.obs)
+            if on_message_tab_rows(tuple(row.state for row in rows)):
+                stable += 1
+                if stable >= 2:
+                    break
+                continue
+            stable = 0
+            if on_contacts_tab(look.obs.items):
+                break  # Still on contacts: one retry is allowed.
+            return look, rows, ReasonCode.UNEXPECTED_SCREEN
+        if stable >= 2:
+            break
+    if stable < 2:
+        if on_contacts_tab(look.obs.items):
+            return look, rows, ReasonCode.UNACKNOWLEDGED_CLICK
+        if not rows:
+            return look, rows, ReasonCode.NO_PENDING_CARD
+    return look, rows, None
 
 
 def read_contact_scan(
@@ -745,9 +798,10 @@ def read_contact_scan(
     store: QuestProgressStore,
     in_knock_knock: Callable[[Any], bool] | None = None,
     on_list_read: Callable[[], None] | None = None,
+    auto_message_tab: bool = True,
 ) -> tuple[ContactScan | None, ReasonCode | None]:
     """只读扫描通讯录：必要时点 `...` 打开，但绝不点卡片/邀约，也不关闭 Knock Knock。"""
-    session = _Session(ports, profiles, store, in_knock_knock, on_list_read)
+    session = _Session(ports, profiles, store, in_knock_knock, on_list_read, auto_message_tab)
     if session.stopped():
         return None, ReasonCode.USER_STOP
     look = session.look()
@@ -758,6 +812,9 @@ def read_contact_scan(
     elif not session._in_list(look):
         return None, ReasonCode.UNEXPECTED_SCREEN
     rows = rows_from_observation(look.obs)
+    look, rows, code = _ensure_message_rows(session, look, rows)
+    if code is not None:
+        return None, code
     if not rows:
         return None, ReasonCode.UNEXPECTED_SCREEN
     if session.on_list_read is not None:

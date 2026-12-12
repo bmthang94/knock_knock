@@ -69,6 +69,8 @@ def make_quest_ports(
         if is_stopped():
             return False
         frame = screenshot()
+        if frame is None or getattr(frame, 'size', 0) == 0:
+            return False
         observation = build_observation(frame, ocr(frame, None))
         screen, _ = classify(observation)
         if screen not in joystick_screens:

@@ -146,3 +146,65 @@ def test_atomic_writer_leaves_no_tmp_files_and_valid_json(path: Path) -> None:
 
 def test_quest_progress_path_next_to_trust(tmp_path: Path) -> None:
     assert quest_progress_path(tmp_path) == tmp_path / 'quest_progress.json'
+
+
+# ---------------------------------------------------------------- Close completed cards for in-progress exit records
+
+
+def open_exit_lock(store: QuestProgressStore, stage: str = 'exit|envy_choice', main_done: bool = True) -> None:
+    """Create an in-progress exit record with the main quest completed."""
+    store.mark_pending('lucia', 'lucia_special_recipe', '特供食谱')
+    store.mark_in_progress('lucia', 'lucia_special_recipe')
+    store.checkpoint('lucia', 'lucia_special_recipe', stage, main_done=main_done, trust_seen=False)
+
+
+def test_close_done_accepts_in_progress_exit_main_done(path: Path) -> None:
+    store = QuestProgressStore(path)
+    open_exit_lock(store)
+    store.close_done('特供食谱')
+    assert store.state('lucia', 'lucia_special_recipe') == LockState.CLOSED_DONE
+    record = store.get('lucia', 'lucia_special_recipe')
+    assert record.set_seq is None  # Other fields remain unchanged
+
+
+def test_close_done_rejects_in_progress_non_exit_stage(path: Path) -> None:
+    store = QuestProgressStore(path)
+    open_exit_lock(store, stage='goto|envy_choice')
+    with pytest.raises(LockConflict):
+        store.close_done('特供食谱')
+    assert store.state('lucia', 'lucia_special_recipe') == LockState.IN_PROGRESS
+
+
+def test_close_done_rejects_in_progress_exit_without_main_done(path: Path) -> None:
+    store = QuestProgressStore(path)
+    open_exit_lock(store, main_done=False)
+    with pytest.raises(LockConflict):
+        store.close_done('特供食谱')
+    assert store.state('lucia', 'lucia_special_recipe') == LockState.IN_PROGRESS
+
+
+def test_close_done_rejects_two_matching_records(path: Path) -> None:
+    store = QuestProgressStore(path)
+    open_exit_lock(store)
+    store.mark_pending('lucia', 'lucia_copy', '特供食谱')
+    store.mark_in_progress('lucia', 'lucia_copy')
+    store.checkpoint('lucia', 'lucia_copy', 'exit|x', main_done=True, trust_seen=False)
+    with pytest.raises(LockConflict):
+        store.close_done('特供食谱')
+    assert store.state('lucia', 'lucia_special_recipe') == LockState.IN_PROGRESS
+    assert store.state('lucia', 'lucia_copy') == LockState.IN_PROGRESS
+
+
+def test_close_done_completed_and_pending_verify_unchanged(path: Path) -> None:
+    store = QuestProgressStore(path)
+    open_lock(store)
+    store.mark_completed('lucia', 'lucia_special_recipe')
+    store.close_done('特供食谱')
+    assert store.state('lucia', 'lucia_special_recipe') == LockState.CLOSED_DONE
+
+    store2 = QuestProgressStore(path.parent / 'p2' / 'quest_progress.json')
+    store2.mark_pending('lucia', 'lucia_special_recipe', '特供食谱')
+    store2.mark_in_progress('lucia', 'lucia_special_recipe')
+    store2.mark_pending_verify('lucia', 'lucia_special_recipe')
+    store2.close_done('特供食谱')
+    assert store2.state('lucia', 'lucia_special_recipe') == LockState.CLOSED_DONE

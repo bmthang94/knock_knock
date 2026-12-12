@@ -207,3 +207,21 @@ def build_observation(frame: Any, ocr: Any) -> QuestObservation:
         toast_text=_region_text(items, _TOAST_REGION),
         hud_accompany=any(contains(item.text, '邀约同行') for item in items),
     )
+
+def _fully_black(frame: object) -> bool:
+    """Recognize black transition frames; reject missing or empty images."""
+    try:
+        return bool(frame.max() <= 8)
+    except (AttributeError, ValueError):
+        return False
+
+
+def _mostly_black(frame: object) -> bool:
+    """Recognize near-black loading frames with at least 97% dark pixels."""
+    try:
+        import cv2
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        return bool((gray <= 12).mean() >= 0.97)
+    except Exception:
+        return False

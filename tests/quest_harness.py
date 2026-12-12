@@ -23,6 +23,7 @@ import knock_knock_mac.quest.invite as invite_module
 import knock_knock_mac.quest.observer as observer_module
 import knock_knock_mac.quest.runner as runner_module
 import knock_knock_mac.quest.runlog as runlog_module
+import knock_knock_mac.quest.trust_task as trust_task_module
 from knock_knock_mac.quest.navigator import NavResult, NavStatus
 from knock_knock_mac.quest.ports import QuestPorts
 
@@ -36,7 +37,10 @@ _OCR_CACHE: dict[str, dict] = {}
 def frame(name: str) -> Any:
     """加载帧并常驻，保证 id 稳定供观察缓存命中。"""
     if name not in _FRAME_CACHE:
-        _FRAME_CACHE[name] = cv2.imread(str(FIXTURES / 'frames' / name))
+        image = cv2.imread(str(FIXTURES / 'frames' / name))
+        if image is None:
+            raise FileNotFoundError(f'Cannot read fixture: {name}')
+        _FRAME_CACHE[name] = image
     return _FRAME_CACHE[name]
 
 
@@ -116,15 +120,19 @@ def cache_build_observation() -> Any:
     """把各模块里的 build_observation 换成按 (id(frame), id(ocr)) 缓存的包装。"""
     real = observer_module.build_observation
     cache: dict[tuple[int, int], Any] = {}
+    # Keep strong references so object IDs cannot be reused in this cache.
+    # Otherwise, separate test observations can share a stale cache key.
+    pinned: list[Any] = []
 
     def cached(frame_obj: Any, ocr_obj: Any) -> Any:
         key = (id(frame_obj), id(ocr_obj))
         if key not in cache:
+            pinned.append((frame_obj, ocr_obj))
             cache[key] = real(frame_obj, ocr_obj)
         return cache[key]
 
     patcher = pytest.MonkeyPatch()
-    for module in (invite_module, guard_module, runner_module, dialogue_runner_module, runlog_module):
+    for module in (invite_module, guard_module, runner_module, dialogue_runner_module, runlog_module, trust_task_module):
         patcher.setattr(module, 'build_observation', cached)
     yield
     patcher.undo()

@@ -96,7 +96,9 @@ class QuestSettings:
     nav_route_dots: bool = False
     nav_blocked_memory: bool = False
     nav_camera_face: bool = False
+    nav_camera_bearing: bool = False
     trust_task_enabled: bool = False
+    auto_message_tab: bool = True
 
 
 def parse_character_ids(value: Any) -> tuple[str, ...]:
@@ -134,7 +136,9 @@ def read_settings(config: Any) -> QuestSettings:
         nav_route_dots=bool(get('nav_route_dots', False)),
         nav_blocked_memory=bool(get('nav_blocked_memory', False)),
         nav_camera_face=bool(get('nav_camera_face', False)),
+        nav_camera_bearing=bool(get('nav_camera_bearing', False)),
         trust_task_enabled=bool(get('trust_task_enabled', False)),
+        auto_message_tab=bool(get('quest_auto_message_tab', True)),
     )
 
 

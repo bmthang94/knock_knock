@@ -242,6 +242,13 @@ def test_read_settings_missing_attrs_and_clamp() -> None:
     assert settings.allow_imported is True
 
 
+def test_camera_bearing_setting_roundtrips_and_defaults_off(tmp_path: Path) -> None:
+    config = _yaml_config(tmp_path)
+    assert read_settings(config).nav_camera_bearing is False
+    config.nav_camera_bearing = True
+    assert read_settings(_yaml_config(tmp_path)).nav_camera_bearing is True
+
+
 def test_settings_conflict_matrix() -> None:
     base = QuestSettings(enabled=True)
     assert not settings_conflict(base, ben=False, learn=False, clock=False)
@@ -325,6 +332,13 @@ def test_joystick_plain_world_allowed_still_rejects_dialogue_and_unknown(frame_n
     ocr_obj = ocr(ocr_rel) if ocr_rel else {'ocr_texts': []}
     controller = FakeController()
     ports = ports_with_screens(controller, frame_obj, ocr_obj, (QuestScreen.WORLD_PLAIN,))
+    assert ports.joystick(461, 779, 0.1, 0.9) is False
+    assert controller.calls == []
+
+
+def test_joystick_rejects_missing_frame_even_with_world_ocr() -> None:
+    controller = FakeController()
+    ports = ports_with_screens(controller, None, ocr('lucia/start.json'), (QuestScreen.WORLD_PLAIN,))
     assert ports.joystick(461, 779, 0.1, 0.9) is False
     assert controller.calls == []
 

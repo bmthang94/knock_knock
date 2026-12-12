@@ -13,6 +13,7 @@ import pytest
 from knock_knock_mac.quest.focus import (
     FocusState,
     can_click_interact,
+    find_label,
     interact_match,
     interact_ready,
     label_has_arrows,
@@ -280,3 +281,63 @@ def test_live_ben_single_character_nameplate_arrows_masked() -> None:
         OcrItem('和本在『吟游唱针』见面', 234, 186),
     )
     assert label_has_arrows(frame, items, ('本',)).value == 'arrows'
+
+
+# ---------------------------------------------------------------- Top-edge nameplate fixtures
+
+
+def _video_b_items(name: str) -> list[OcrItem]:
+    import json as _json
+
+    dump = _json.loads((OCR_DIR / 'trust_ui' / f'{name}.json').read_text(encoding='utf-8'))
+    return [OcrItem(i['text'], i['x'], i['y']) for i in dump['ocr_texts']]
+
+
+def _video_b_frame(name: str) -> np.ndarray:
+    return read_image(FRAMES_DIR / f'{name}.png')
+
+
+def test_topedge_plate_is_found_and_arrows() -> None:
+    """Detect a nameplate with arrows above the previous label area."""
+    frame = _video_b_frame('B256_topedge_arrows')
+    items = _video_b_items('B256_topedge_arrows')
+    label, ambiguous = find_label(items, NANGONG_NAMES)
+    assert not ambiguous
+    assert label is not None and label.y < 120
+    assert label_has_arrows(frame, items, NANGONG_NAMES) is FocusState.ARROWS
+    # Two stable arrow states and a lit interaction button allow a click.
+    assert can_click_interact(frame, [FocusState.ARROWS, FocusState.ARROWS]) is True
+
+
+def test_hud_objective_line_never_becomes_label() -> None:
+    """Hud objective line never becomes label."""
+    for name in ('B256_topedge_arrows', 'B264_mid_plate', 'B272_topedge_plate'):
+        items = _video_b_items(name)
+        hud = [i for i in items if '和南宫羽' in i.text]
+        assert hud, f'{name}  OCR should retain the objective row'
+        for item in hud:
+            label, _ = find_label([item], NANGONG_NAMES)
+            assert label is None
+        # The objective must not create a second, ambiguous nameplate match.
+        _, ambiguous = find_label(items, NANGONG_NAMES)
+        assert not ambiguous
+
+
+def test_mid_frame_plate_not_arrows_no_click() -> None:
+    """Do not interact when nameplate arrows are unstable."""
+    frame = _video_b_frame('B264_mid_plate')
+    items = _video_b_items('B264_mid_plate')
+    state = label_has_arrows(frame, items, NANGONG_NAMES)
+    assert state is not FocusState.ARROWS
+    assert can_click_interact(frame, [state, state]) is False
+
+    frame2 = _video_b_frame('B272_topedge_plate')
+    items2 = _video_b_items('B272_topedge_plate')
+    state2 = label_has_arrows(frame2, items2, NANGONG_NAMES)
+    assert state2 is FocusState.PLAIN
+    assert can_click_interact(frame2, [state2, state2]) is False
+
+
+def test_no_plate_frame_stays_absent() -> None:
+    black = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    assert label_has_arrows(black, [], NANGONG_NAMES) is FocusState.ABSENT

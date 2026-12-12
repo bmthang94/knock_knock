@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -9,12 +10,14 @@ import pytest
 from knock_knock_mac.quest.errors import ReasonCode
 from knock_knock_mac.quest.focus import FocusState
 from knock_knock_mac.quest.geometry import move_progress
-from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavStatus
+from knock_knock_mac.quest.minimap import Marker
+from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavSensors, NavStatus
 from knock_knock_mac.quest.observer import QuestObservation
+from knock_knock_mac.quest.ports import QuestPorts
 from knock_knock_mac.quest.profiles import QuestContactName, QuestProfile, QuestSource
 from knock_knock_mac.quest.screens import QuestScreen, classify
-from knock_knock_mac.trust.decisions import OcrItem
 from knock_knock_mac.quest.shift import Shift
+from knock_knock_mac.trust.decisions import OcrItem
 from tests.sim_world import Rect, SimWorld
 
 
@@ -342,6 +345,7 @@ def test_click_and_now_ports_are_never_called() -> None:
 def test_route_dots_flag_uses_lookahead_bearing() -> None:
     """路线开关只改变目标方位来源；无图 SimWorld 用注入传感器。"""
     from dataclasses import replace as dc_replace
+
     from knock_knock_mac.quest.route import RouteDot
 
     world = SimWorld(npc_x=80.0)
@@ -781,3 +785,170 @@ def test_escape_disabled_never_triggers_even_when_forced_off() -> None:
     result = run_world(SimWorld(npc_x=80.0), cfg)
     assert result.status is NavStatus.FOCUSED
     assert not any(row.get('kind') == 'sweep' for row in result.log)
+
+
+def test_navigator_focused_on_topedge_arrows_video_frame() -> None:
+    """Navigator focused on topedge arrows video frame."""
+    import json as _json
+
+    import cv2 as _cv2
+
+    from knock_knock_mac.quest.navigator import Navigator, NavSensors
+    from knock_knock_mac.quest.observer import build_observation
+
+    frame = _cv2.imread('tests/fixtures/quest/frames/B256_topedge_arrows.png')
+    dump = _json.loads(Path('tests/fixtures/quest/ocr/trust_ui/B256_topedge_arrows.json').read_text(encoding='utf-8'))
+    obs = build_observation(frame, dump)
+    clicks: list = []
+
+    def fake_click(x: int, y: int, wait: float = 0.0) -> bool:
+        clicks.append((x, y))
+        return True
+
+    ports = QuestPorts(
+        screenshot=lambda: frame,
+        ocr=lambda f, rect=None: dump,
+        click=fake_click,
+        joystick=lambda x2, y2, mt, ht: True,
+        sleep=lambda s: None,
+        is_stopped=lambda: False,
+        now=lambda: 0.0,
+    )
+    sensors = NavSensors(observe=lambda fr: obs)
+    nangong = QuestContactName(text='南宫羽', source=QuestSource.OBSERVED, origin='test')
+    prof = replace(profile(), contact_names=(nangong,), full_names=(nangong,))
+    result = Navigator(ports, sensors=sensors).navigate(prof)
+    assert result.status is NavStatus.FOCUSED
+    assert result.pulses == 0
+
+
+# ---------------------------------------------------------------- Camera turns using minimap bearing
+
+
+def _bearing_world(focus, bearing_deg: float, dist_m: float, heading: float = 0.0):
+    """Build sensors with a fixed marker, focus state and heading."""
+    import math as _math
+
+    import numpy as _np
+
+    from knock_knock_mac.quest.minimap import PLAYER_CENTER as _PC
+    from knock_knock_mac.quest.ports import QuestPorts
+    cx, cy = _PC
+    px = 5.3 * dist_m
+    rad = _math.radians(bearing_deg)
+    # Bearing zero points right and increases counterclockwise; screen y points down.
+    mx = cx + px * _math.cos(rad)
+    my = cy - px * _math.sin(rad)
+    marker = Marker(mx, my, 'inside')
+    obs = QuestObservation(items=(), option_icon_rows=(), continue_arrow=None, tracker_text='', toast_text=None, hud_accompany=False)
+    frame = _np.zeros((1080, 1920, 3), dtype='uint8')
+    drags: list[int] = []
+    pulses: list = []
+
+    def joy(x2, y2, mt, ht):
+        pulses.append((x2, y2))
+        return True
+
+    ports = QuestPorts(
+        screenshot=lambda: frame,
+        ocr=lambda f, rect=None: {'ocr_texts': []},
+        click=lambda x, y, wait=0.0: True,
+        joystick=joy,
+        camera_drag=lambda dx: drags.append(dx) or True,
+        sleep=lambda s: None,
+        is_stopped=lambda: False,
+        now=lambda: 0.0,
+    )
+    sensors = NavSensors(
+        observe=lambda fr: obs,
+        heading=lambda frames: (heading, 1.0),
+        marker=lambda fr: marker,
+        focus=lambda fr, items, names: focus,
+        can_click=lambda fr, states: False,
+        offscreen=lambda fr, items: (False, None),
+        route=lambda fr: [],
+        shift=lambda a, b: _shift_zero(),
+    )
+    return ports, sensors, drags, pulses
+
+
+def _shift_zero():
+    from knock_knock_mac.quest.shift import Shift
+    return Shift(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)
+
+
+def test_camera_bearing_flag_off_never_drags() -> None:
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 90.0, 8.0)
+    cfg = NavConfig(max_pulses=4, max_seconds=30.0, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == []
+
+
+def test_camera_bearing_error90_drags_once_per_round_no_pulse() -> None:
+    """Camera bearing error90 drags once per round no pulse."""
+    from knock_knock_mac.quest.navigator import bearing_drag_dx
+
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 90.0, 8.0)
+    cfg = NavConfig(max_pulses=10, max_seconds=30.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    result = Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags, 'Expected at least one drag'
+    expected = bearing_drag_dx(90.0)
+    assert drags[0] == expected
+    assert expected < 0, 'Positive error requires a left drag'
+    assert 65 <= abs(expected) <= 260
+    assert result.log[0]['kind'] == 'camera_bearing'
+
+
+def test_camera_bearing_small_error_no_drag() -> None:
+    """Camera bearing small error no drag."""
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 20.0, 8.0)
+    cfg = NavConfig(max_pulses=3, max_seconds=20.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == []
+
+
+def test_camera_bearing_close_distance_no_drag() -> None:
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 90.0, 4.0)
+    cfg = NavConfig(max_pulses=3, max_seconds=20.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == []
+
+
+def test_camera_bearing_label_visible_precedence_no_drag() -> None:
+    ports, sensors, drags, pulses = _bearing_world(FocusState.PLAIN, 90.0, 8.0)
+    cfg = NavConfig(max_pulses=3, max_seconds=20.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == []
+
+
+def test_camera_bearing_dead_drags_disable() -> None:
+    """Camera bearing dead drags disable."""
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 90.0, 8.0)
+    cfg = NavConfig(max_pulses=6, max_seconds=120.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert len(drags) <= 2, f'Drags continued after disabling: {drags}'
+
+
+def test_camera_bearing_twelve_cap() -> None:
+    """Camera bearing twelve cap."""
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 90.0, 8.0)
+    state = {'h': 0.0}
+    def varying_heading(frames):
+        state['h'] = (state['h'] + 10.0) % 360.0
+        return (state['h'], 1.0)
+    sensors = NavSensors(
+        observe=sensors.observe, heading=varying_heading, marker=sensors.marker,
+        focus=sensors.focus, can_click=sensors.can_click, offscreen=sensors.offscreen,
+        route=sensors.route, shift=sensors.shift,
+    )
+    cfg = NavConfig(max_pulses=200, max_seconds=1500.0, camera_bearing_enabled=True, max_rounds=40, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert len(drags) <= 12
+
+
+def test_camera_bearing_missing_port_no_crash() -> None:
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, 90.0, 8.0)
+    object.__setattr__(ports, 'camera_drag', None)
+    cfg = NavConfig(max_pulses=3, max_seconds=20.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == []

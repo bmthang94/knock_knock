@@ -11,6 +11,9 @@ from typing import Any
 
 from ..trust.textnorm import normalize
 
+# Trust schedule stages must only advance in this order.
+TRUST_STAGE_ORDER = ('schedule_opened', 'goto_done', 'arrived', 'skipped', 'rewards_claimed', 'closed')
+
 
 class ProgressUnreadable(Exception):
     """进度文件不可读或不可写；调用方必须停手，不能覆盖证据。"""
@@ -278,7 +281,16 @@ class QuestProgressStore:
         needle = normalize(card_title)
         hits = [
             record for record in self._records.values()
-            if record.state in (LockState.COMPLETED, LockState.PENDING_VERIFY)
+            if (
+                record.state in (LockState.COMPLETED, LockState.PENDING_VERIFY)
+                or (
+                    # A done card also closes an in-progress record whose main
+                    # quest finished before the exit transition completed.
+                    record.state is LockState.IN_PROGRESS
+                    and str(record.stage or '').split('|', 1)[0] == 'exit'
+                    and record.main_done is True
+                )
+            )
             and normalize(record.card_title) == needle
         ]
         if len(hits) != 1:
@@ -316,6 +328,14 @@ class QuestProgressStore:
             LockState.PENDING_VERIFY,
         ):
             raise LockConflict('当前状态不能写检查点')
+        # Ignore attempts to move a known Trust stage backwards.
+        current_head = str(current.stage or '').split('|', 1)[0]
+        if (
+            current_head in TRUST_STAGE_ORDER
+            and stage in TRUST_STAGE_ORDER
+            and TRUST_STAGE_ORDER.index(stage) < TRUST_STAGE_ORDER.index(current_head)
+        ):
+            return
         updated = replace(current, stage=stage, main_done=main_done, trust_seen=trust_seen)
         self._write_records({**self._records, updated.key: updated})
 

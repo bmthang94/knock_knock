@@ -12,13 +12,28 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from quest_harness import ScriptedGame, black_frame, fake_navigate, frame, rect_around, synth_advance_frame, synth_choice_frame  # noqa: E402
+from quest_harness import (  # noqa: E402, F401
+    ScriptedGame,
+    black_frame,
+    cache_build_observation,
+    fake_navigate,
+    frame,
+    rect_around,
+    synth_advance_frame,
+    synth_choice_frame,
+)
 
 import knock_knock_mac.quest.trust_task as trust_task_module  # noqa: E402
 from knock_knock_mac.quest.errors import ReasonCode  # noqa: E402
 from knock_knock_mac.quest.focus import FocusState  # noqa: E402
-from knock_knock_mac.quest.profile_loader import load_bundled_profiles, load_profile, parse_profile_bytes  # noqa: E402
-from knock_knock_mac.quest.profile_schema import ProfileValidationError, validate_profile_data  # noqa: E402
+from knock_knock_mac.quest.profile_loader import (  # noqa: E402
+    load_bundled_profiles,
+    load_profile,
+)
+from knock_knock_mac.quest.profile_schema import (  # noqa: E402
+    ProfileValidationError,
+    validate_profile_data,
+)
 from knock_knock_mac.quest.progress import LockState, QuestProgressStore  # noqa: E402
 from knock_knock_mac.quest.runner import QuestConfig  # noqa: E402
 from knock_knock_mac.quest.trust_task import TrustTaskRunner, _Stop  # noqa: E402
@@ -699,3 +714,67 @@ def test_notice_at_rewards_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert game.clicks.count((982, 665)) == 1
     assert result.status in (ReasonCode.COMPLETED, ReasonCode.PENDING_VERIFY)
     assert (1718, 709) not in game.clicks
+
+
+# ---------------------------------------------------------------- No writes for missing tasks and monotonic stages
+
+
+def _none_game() -> ScriptedGame:
+    game = happy_game()
+    data = copy.deepcopy(trust_ocr('schedule_A576.json'))
+    data['ocr_texts'] = [x for x in data['ocr_texts'] if not x['text'].startswith('[信赖]')]
+    game.scenes['schedule'] = (game.scenes['schedule'][0], data)
+    return game
+
+
+def test_none_with_goto_done_record_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None with goto done record writes nothing."""
+    game = _none_game()
+    store = make_store(tmp_path)
+    store.mark_pending(REMIEL.character_id, REMIEL.trust_task.event_id, REMIEL.trust_task.title_texts[0])
+    store.mark_in_progress(REMIEL.character_id, REMIEL.trust_task.event_id)
+    store.checkpoint(REMIEL.character_id, REMIEL.trust_task.event_id, 'goto_done', False, False)
+    before = store.get(REMIEL.character_id, REMIEL.trust_task.event_id)
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.TRUST_TASK_NONE
+    after = store.get(REMIEL.character_id, REMIEL.trust_task.event_id)
+    assert after.stage == 'goto_done' and after.state is LockState.IN_PROGRESS
+    assert after == before
+
+
+def test_none_without_record_creates_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None without record creates nothing."""
+    game = _none_game()
+    store = make_store(tmp_path)
+    result = make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert result.status is ReasonCode.TRUST_TASK_NONE
+    assert store.get(REMIEL.character_id, REMIEL.trust_task.event_id) is None
+
+
+def test_store_stage_monotonic(tmp_path: Path) -> None:
+    """Store stage monotonic."""
+    store = make_store(tmp_path)
+    store.mark_pending(REMIEL.character_id, 'e1', 't')
+    store.mark_in_progress(REMIEL.character_id, 'e1')
+    store.checkpoint(REMIEL.character_id, 'e1', 'goto_done', True, False)
+    store.checkpoint(REMIEL.character_id, 'e1', 'schedule_opened', False, False)  # Ignore the backward checkpoint
+    rec = store.get(REMIEL.character_id, 'e1')
+    assert rec.stage == 'goto_done' and rec.main_done is True
+    store.checkpoint(REMIEL.character_id, 'e1', 'arrived', True, False)  # Accept the forward checkpoint
+    assert store.get(REMIEL.character_id, 'e1').stage == 'arrived'
+    store.checkpoint(REMIEL.character_id, 'e1', 'goto_done', False, True)  # Do not change flags on a backward checkpoint
+    rec = store.get(REMIEL.character_id, 'e1')
+    assert rec.stage == 'arrived' and rec.trust_seen is False
+
+
+def test_none_never_reopens_closed_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None never reopens closed done."""
+    game = _none_game()
+    store = make_store(tmp_path)
+    store.mark_pending(REMIEL.character_id, REMIEL.trust_task.event_id, REMIEL.trust_task.title_texts[0])
+    store.mark_in_progress(REMIEL.character_id, REMIEL.trust_task.event_id)
+    store.mark_completed(REMIEL.character_id, REMIEL.trust_task.event_id)
+    store.close_done(REMIEL.trust_task.title_texts[0])
+    assert store.get(REMIEL.character_id, REMIEL.trust_task.event_id).state is LockState.CLOSED_DONE
+    make_runner(game, tmp_path, monkeypatch).run(REMIEL)
+    assert store.get(REMIEL.character_id, REMIEL.trust_task.event_id).state is LockState.CLOSED_DONE
