@@ -1,0 +1,37 @@
+{
+ "ocr_texts": [
+  {
+   "text": "和卢西娅一起去了咖啡铺。",
+   "x": 514,
+   "y": 478,
+   "width": 377,
+   "height": 49
+  },
+  {
+   "text": "汀曼大师推荐了「果泡卡布其诺」，据说是很适合希人的饮品。",
+   "x": 516,
+   "y": 532,
+   "width": 868,
+   "height": 41
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "迷失之地-大世界",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "按钮-黑屏文本-确认",
+     "area_type": "template",
+     "x": 923,
+     "y": 604,
+     "width": 40,
+     "height": 30,
+     "text": null,
+     "confidence": 0.8639
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_lucia/choice04_coffee_analyze.json"
+}

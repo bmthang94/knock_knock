@@ -1,0 +1,100 @@
+{
+ "ocr_texts": [
+  {
+   "text": "cy",
+   "x": 40,
+   "y": 31,
+   "width": 292,
+   "height": 196
+  },
+  {
+   "text": "按下快捷菜单中的『绳网』按钮，即可进行查看绳网精",
+   "x": 61,
+   "y": 235,
+   "width": 418,
+   "height": 23
+  },
+  {
+   "text": "选帖、查看待办事项、领取委托报酬等操作",
+   "x": 61,
+   "y": 260,
+   "width": 342,
+   "height": 24
+  },
+  {
+   "text": "V",
+   "x": 1903,
+   "y": 321,
+   "width": 16,
+   "height": 23
+  },
+  {
+   "text": "0",
+   "x": 1907,
+   "y": 346,
+   "width": 12,
+   "height": 21
+  },
+  {
+   "text": "CCC",
+   "x": 1196,
+   "y": 341,
+   "width": 52,
+   "height": 39
+  },
+  {
+   "text": "NOWLOADING",
+   "x": 1524,
+   "y": 929,
+   "width": 257,
+   "height": 56
+  },
+  {
+   "text": "095",
+   "x": 103,
+   "y": 944,
+   "width": 150,
+   "height": 54
+  },
+  {
+   "text": "No.17",
+   "x": 261,
+   "y": 947,
+   "width": 74,
+   "height": 29
+  },
+  {
+   "text": "CITYLIFE",
+   "x": 263,
+   "y": 975,
+   "width": 78,
+   "height": 21
+  },
+  {
+   "text": "BANGBOON.E.T.",
+   "x": 1526,
+   "y": 983,
+   "width": 244,
+   "height": 25
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "加载中",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "加载中",
+     "area_type": "text",
+     "x": 1524,
+     "y": 929,
+     "width": 257,
+     "height": 56,
+     "text": "NOWLOADING",
+     "confidence": 0.9999
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/exit/final_analyze.json"
+}

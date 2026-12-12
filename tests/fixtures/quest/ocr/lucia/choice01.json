@@ -1,0 +1,27 @@
+{
+ "ocr_texts": [
+  {
+   "text": "绿平站",
+   "x": 1637,
+   "y": 352,
+   "width": 60,
+   "height": 21
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "嗯嗯，哪怕用途一样，精美的设计也值得被仔细揣摩",
+   "x": 570,
+   "y": 868,
+   "width": 750,
+   "height": 43
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/choice01_analyze.json"
+}

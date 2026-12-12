@@ -1,0 +1,69 @@
+{
+ "ocr_texts": [
+  {
+   "text": "猫草水猫草水",
+   "x": 1413,
+   "y": 279,
+   "width": 259,
+   "height": 69
+  },
+  {
+   "text": "COFFCAFE",
+   "x": 1367,
+   "y": 373,
+   "width": 166,
+   "height": 47
+  },
+  {
+   "text": "汀曼特调",
+   "x": 1391,
+   "y": 431,
+   "width": 95,
+   "height": 34
+  },
+  {
+   "text": "Tin Master's Special",
+   "x": 1335,
+   "y": 462,
+   "width": 204,
+   "height": 35
+  },
+  {
+   "text": "+#20",
+   "x": 1349,
+   "y": 720,
+   "width": 66,
+   "height": 41
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 730,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "我明白了，就像「投影壁垒」和「投影双斧」一样，水果奶泡和咖啡组合在一",
+   "x": 425,
+   "y": 844,
+   "width": 1069,
+   "height": 43
+  },
+  {
+   "text": "起",
+   "x": 430,
+   "y": 896,
+   "width": 33,
+   "height": 35
+  },
+  {
+   "text": "才是最強搭配!",
+   "x": 488,
+   "y": 893,
+   "width": 217,
+   "height": 41
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg17_analyze.json"
+}

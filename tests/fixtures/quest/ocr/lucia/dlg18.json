@@ -1,0 +1,62 @@
+{
+ "ocr_texts": [
+  {
+   "text": "猫草水猫草水",
+   "x": 1413,
+   "y": 279,
+   "width": 259,
+   "height": 69
+  },
+  {
+   "text": "CANY",
+   "x": 1560,
+   "y": 333,
+   "width": 106,
+   "height": 31
+  },
+  {
+   "text": "COFF CAFE",
+   "x": 1367,
+   "y": 373,
+   "width": 166,
+   "height": 47
+  },
+  {
+   "text": "汀曼特调",
+   "x": 1391,
+   "y": 431,
+   "width": 95,
+   "height": 34
+  },
+  {
+   "text": "Tin Master's Special",
+   "x": 1335,
+   "y": 462,
+   "width": 204,
+   "height": 35
+  },
+  {
+   "text": "+#20",
+   "x": 1349,
+   "y": 720,
+   "width": 66,
+   "height": 41
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "阿铃，你也尝尝！",
+   "x": 826,
+   "y": 868,
+   "width": 249,
+   "height": 44
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg18_analyze.json"
+}

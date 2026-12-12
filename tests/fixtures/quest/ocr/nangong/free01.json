@@ -1,0 +1,72 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 74,
+   "y": 24,
+   "width": 68,
+   "height": 32
+  },
+  {
+   "text": "NE",
+   "x": 115,
+   "y": 68,
+   "width": 58,
+   "height": 47
+  },
+  {
+   "text": "邀约同行",
+   "x": 235,
+   "y": 60,
+   "width": 116,
+   "height": 38
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "自由同行",
+   "x": 120,
+   "y": 171,
+   "width": 93,
+   "height": 31
+  },
+  {
+   "text": "FRONT",
+   "x": 363,
+   "y": 661,
+   "width": 35,
+   "height": 14
+  },
+  {
+   "text": "BACK",
+   "x": 368,
+   "y": 885,
+   "width": 29,
+   "height": 15
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.804
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/free01_analyze.json"
+}

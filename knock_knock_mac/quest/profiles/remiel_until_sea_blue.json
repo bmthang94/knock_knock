@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "character_id": "remiel",
+  "event_id": "remiel_until_sea_blue",
+  "contact_names": [
+    {
+      "text": "蕾米埃尔",
+      "source": "observed",
+      "origin": "live 2026-12-04..05, knock knock contact list OCR"
+    }
+  ],
+  "full_names": [
+    {
+      "text": "蕾米埃尔·丹",
+      "source": "observed",
+      "origin": "live 2026-12-04, invite and exit confirm dialogs"
+    }
+  ],
+  "card_title": "直到海水变蓝",
+  "meet_tracker_anchors": [
+    "和蕾米埃尔在『厄匹斯港』见面",
+    "和蕾米埃尔在『厄匹斯港」见面"
+  ],
+  "arrival_intertitles": [
+    "和蕾米埃尔在厄匹斯港见面了"
+  ],
+  "steps": [
+    {
+      "step_id": "opening_early_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "啊？我明明特意提前赶到的"
+      ],
+      "answers": [
+        {
+          "text": "啊？我明明特意提前赶到的",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        }
+      ],
+      "notes": "第一段对话；选的是第一项，另一选项未验证，未收录"
+    },
+    {
+      "step_id": "opening_seagull_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "如果天上都是你这样的海鸥"
+      ],
+      "answers": [
+        {
+          "text": "如果天上都是你这样的海鸥",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    },
+    {
+      "step_id": "opening_win_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "你赢了"
+      ],
+      "answers": [
+        {
+          "text": "你赢了",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        },
+        {
+          "text": "你贏了",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-05, stop-frame OCR traditional-variant recognition of 你赢了"
+        }
+      ],
+      "notes": "第一段以「离海面更近些」收尾，随后 NPC 走开；另一选项未验证，未收录"
+    },
+    {
+      "step_id": "afraid_of_water_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "因为怕水"
+      ],
+      "answers": [
+        {
+          "text": "因为怕水",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        }
+      ],
+      "notes": "第二段对话，靠近 NPC 后自动开启；另一选项未验证，未收录"
+    },
+    {
+      "step_id": "should_not_bring_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "抱歉，我不该带你来的"
+      ],
+      "answers": [
+        {
+          "text": "抱歉，我不该带你来的",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    },
+    {
+      "step_id": "love_sea_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "你真的很喜欢大海呢"
+      ],
+      "answers": [
+        {
+          "text": "你真的很喜欢大海呢",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        }
+      ],
+      "notes": "另一选项未验证，未收录"
+    },
+    {
+      "step_id": "clear_sea_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "澄澈大海"
+      ],
+      "answers": [
+        {
+          "text": "澄澈大海",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live 2026-12-04, report text-only, first option"
+        }
+      ],
+      "notes": "另一选项未验证，未收录；第二段以「需要阳光」收尾，随后 tracker 变为自由同行"
+    }
+  ],
+  "exit_confirm_patterns": [
+    "是否结束与<name>的同行邀约？"
+  ],
+  "notes": "Type B 同行卡。答案来自 2026-12-04 手动流程；NPC 提示未记录，prompt_anchors 暂等于答案文本。到达旁白来自 2026-12-05 插件实拍。「你贏了」是「你赢了」的 OCR 繁体变体。信赖 toast 未观察到。",
+  "trust_task": {
+    "event_id": "trust_remiel_legend_daily",
+    "title_texts": [
+      "传奇的日常"
+    ],
+    "objective_name_texts": [
+      "蕾米埃尔"
+    ],
+    "reward_labels": [
+      "友好"
+    ]
+  }
+}

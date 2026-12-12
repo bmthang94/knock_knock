@@ -1,0 +1,51 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 73,
+   "y": 19,
+   "width": 70,
+   "height": 37
+  },
+  {
+   "text": "邀约同行",
+   "x": 235,
+   "y": 61,
+   "width": 116,
+   "height": 38
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "和南宫羽在光映广场见面",
+   "x": 119,
+   "y": 171,
+   "width": 241,
+   "height": 31
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8075
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/manual_reset_analyze.json"
+}

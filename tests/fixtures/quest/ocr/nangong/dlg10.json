@@ -1,0 +1,58 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "局促的业务员",
+   "x": 881,
+   "y": 728,
+   "width": 154,
+   "height": 40
+  },
+  {
+   "text": "发布会的时间已经定了，这种时候开天窗的话，",
+   "x": 458,
+   "y": 846,
+   "width": 665,
+   "height": 39
+  },
+  {
+   "text": "这位设计师的职业生涯",
+   "x": 1127,
+   "y": 847,
+   "width": 331,
+   "height": 36
+  },
+  {
+   "text": "可能就...",
+   "x": 457,
+   "y": 891,
+   "width": 137,
+   "height": 43
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9998
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg10_analyze.json"
+}

@@ -1,0 +1,34 @@
+{
+ "ocr_texts": [
+  {
+   "text": "开站",
+   "x": 1636,
+   "y": 352,
+   "width": 61,
+   "height": 21
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "…第一次逛街时，我就因为沉迷于观察「充电线的第三百种设计」，在街上游",
+   "x": 418,
+   "y": 843,
+   "width": 1084,
+   "height": 44
+  },
+  {
+   "text": "荡了一整晚，直到天亮了才想起来自己本来要干什么…",
+   "x": 417,
+   "y": 890,
+   "width": 781,
+   "height": 47
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg04_analyze.json"
+}

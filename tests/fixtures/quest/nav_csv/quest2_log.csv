@@ -1,0 +1,4 @@
+n,kind,h_fan,h_use,b,phi_joy,alpha,hold,x2,y2,d,theta,h_est,h_err,moved,status,marker,marker_dist,hit,kind_norm,crop_pre,crop_post
+1,chính,301.833359,301.833359,0.674037,58.840678,0,0.9,312.541454,737.606432,35.706822,58.616866,-0.223812,57.942829,True,đã đi,"Marker(x=142.5, y=99.5, kind='inside')",42.502941,,primary,quest2_log_01_pre.png,quest2_log_01_post.png
+2,chính,13.5,-0.223812,309.685454,-50.090734,0,0.9,442.364912,727.674104,29.110922,320.062235,10.152968,-3.347032,True,đã đi,"Marker(x=119.5, y=123.5, kind='inside')",30.536863,,primary,quest2_log_02_pre.png,quest2_log_02_post.png
+3,quét góc,331,331,233.746162,-142.253838,-45,0.5,429.973145,842.258446,18.636565,216.865468,-0.880695,28.119305,True,đã đi,"Marker(x=94.5, y=107.5, kind='inside')",9.300538,"{""text"": ""南宫羽"", ""x"": 664, ""y"": 377, ""width"": 74, ""height"": 36}",sweep,quest2_log_03_pre.png,quest2_log_03_post.png

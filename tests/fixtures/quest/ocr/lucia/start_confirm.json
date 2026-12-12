@@ -1,0 +1,108 @@
+{
+ "ocr_texts": [
+  {
+   "text": "是否向卢西娅·艾洛温发出邀约同行？",
+   "x": 684,
+   "y": 500,
+   "width": 539,
+   "height": 41
+  },
+  {
+   "text": "取消",
+   "x": 776,
+   "y": 626,
+   "width": 70,
+   "height": 45
+  },
+  {
+   "text": "确认",
+   "x": 1116,
+   "y": 627,
+   "width": 67,
+   "height": 43
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "委托助手",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "对话框确认",
+     "area_type": "text",
+     "x": 1116,
+     "y": 627,
+     "width": 67,
+     "height": 43,
+     "text": "确认",
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "screen_name": "拉面店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单确认",
+     "area_type": "text",
+     "x": 1116,
+     "y": 627,
+     "width": 67,
+     "height": 43,
+     "text": "确认",
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "screen_name": "仓库-驱动仓库-驱动盘拆解",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "按钮-拆解-确认",
+     "area_type": "text",
+     "x": 1116,
+     "y": 627,
+     "width": 67,
+     "height": 43,
+     "text": "确认",
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "screen_name": "地图",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "确认",
+     "area_type": "text",
+     "x": 1116,
+     "y": 627,
+     "width": 67,
+     "height": 43,
+     "text": "确认",
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "对话框确认",
+     "area_type": "text",
+     "x": 1116,
+     "y": 627,
+     "width": 67,
+     "height": 43,
+     "text": "确认",
+     "confidence": 1.0
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_lucia/start_confirm_analyze.json"
+}

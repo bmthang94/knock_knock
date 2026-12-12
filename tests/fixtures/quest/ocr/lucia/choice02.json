@@ -1,0 +1,27 @@
+{
+ "ocr_texts": [
+  {
+   "text": "绿编开站2",
+   "x": 1636,
+   "y": 352,
+   "width": 61,
+   "height": 22
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "寻找「夜魔使者」专属饮品食谱！",
+   "x": 757,
+   "y": 869,
+   "width": 451,
+   "height": 40
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/choice02_analyze.json"
+}

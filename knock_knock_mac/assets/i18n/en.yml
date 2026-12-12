@@ -1,0 +1,23 @@
+尝试邀约次数: Invite Attempts
+一天最多点几次「邀约」。成功上限仍是 3 次；这个数比 3 大是为了跨过信赖全满、卡升阶任务那些点不动的人: How many times per day to tap
+  "Invite". The success cap is still 3; a number above 3 helps skip agents who cannot
+  be invited because their Trust is maxed or a rank-up quest is blocking them.
+达到信赖后继续骚扰代理人: Keep Inviting Agents After Trust Is Maxed
+开着：信赖满级弹窗点「确认」，继续邀约（拿不到更多信赖值，但邀约流程能走完）；关着：点「取消」，换下一个: 'On: tap "Confirm" on the max-Trust
+  popup and keep inviting (no more Trust points, but the invite flow completes); Off:
+  tap "Cancel" and move on to the next agent.'
+实验性：Ben 信赖赴约模式: 'Experimental: Ben Trust Appointment Mode'
+在「绳网 / 日程」选中本的当前约会后启动。日程不符、缺失或读不清时停手。实验性功能，默认关闭。: Starts after you select Ben's current
+  appointment in Inter-Knot / Schedule. Stops when the schedule does not match, is
+  missing, or cannot be read. Experimental feature, off by default.
+Ben 邀约时段: Ben Invite Period
+用于已启用的邀约流程（上午/下午/夜晚）；赴约接手以当前日程为准。: Used by the enabled invite flow (Morning/Afternoon/Evening);
+  appointment takeovers follow the current schedule instead.
+上午: Morning
+下午: Afternoon
+夜晚: Evening
+实验性：同行任务模式: 'Experimental: Companion Mission Mode'
+实验性；开启=只跑同行任务，需要玩家先有待办卡片；默认关: Experimental; when on, only companion missions run and
+  the player must already have a pending card; off by default.
+' ⚠ 配置文件已允许导入档案（quest_allow_imported），仅限你审核过的 JSON': ' ⚠ The config file allows imported
+  profiles (quest_allow_imported); use only JSON files you have reviewed.'

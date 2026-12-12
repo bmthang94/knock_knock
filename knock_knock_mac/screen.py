@@ -30,8 +30,9 @@
 
 ## 界面结构
 
-顶部三个 tab（左→右）：**联系人列表 / 会话 / 群聊**，y 中心 283，
-图标中心 x 依次 424 / 516 / 612。左栏是代理人列表，每项两行：
+The top tabs are contacts, messages and group chats, from left to right.
+Their measured centers are (358, 278), (464, 278) and (571, 278).
+Each entry in the left-hand agent list has two lines:
 
     维琳娜·艾嘉德      ← 名字（白色）
     在线...           ← 状态（绿色）
@@ -89,7 +90,8 @@ REMAIN_KEYWORD: str = '剩余邀约'
 PANEL_AREA: Rect = Rect(320, 110, 1600, 950)
 
 # ─── 顶部三个 tab ─────────────────────────────────────────────
-# 实机：tab 行 y 中心 283；图标中心 x = 424(联系人) / 516(会话) / 612(群聊)
+# Measured tab centers: contacts (358, 278), messages (464, 278), group (571, 278).
+# The earlier (516, 283) measurement falls outside the message tab.
 TAB_CONTACT_POINT: Point = Point(358, 278)
 TAB_CHAT_POINT: Point = Point(464, 278)
 TAB_GROUP_POINT: Point = Point(571, 278)
@@ -170,7 +172,8 @@ DIALOG_CLICK_POINT: Point = Point(1160, 620)
 # 列表会被卡住。有两个地方会出红色感叹号，含义不同：
 #
 #   1) **顶部中间（会话）tab 图标的右上角** —— 表示「会话里有过期邀约」。
-#      实测徽标 (503,252)，会话 tab 图标中心 (516,283)，即水平 -13、垂直 -31。
+#      The badge point was measured at (503, 252); its offset from the corrected
+#      tab center has not been remeasured, so use TAB_BADGE_AREA for detection.
 #   2) **左侧角色列表每项右上角** —— 表示「这个代理人有过期邀约」。
 #      实测 x≈656，每行的感叹号跟着那一行。
 #

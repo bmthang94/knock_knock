@@ -1,0 +1,51 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "就说你偶然得到了这套卡片，听说他孙子在收集，特意送来。和他聊聊他孙",
+   "x": 426,
+   "y": 846,
+   "width": 1064,
+   "height": 39
+  },
+  {
+   "text": "子，聊聊他过去的作品，听听老匠人的故事",
+   "x": 422,
+   "y": 890,
+   "width": 626,
+   "height": 51
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9996
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg23_analyze.json"
+}

@@ -41,6 +41,11 @@
 
 配置存在 `config/<实例>/<分组>/knock_knock_mac.yml`。
 
+For companion quests, `nav_camera_bearing` enables minimap-based camera turns
+and defaults to `false`. `quest_auto_message_tab` switches from contacts to
+the message list when supported by screen evidence and defaults to `true`.
+Both options are configured in the YAML file.
+
 ## 跑之前要确认
 
 - 用一条龙启动器运行（它自带提权）。用非提权的 Python 直接跑，游戏不会有任何反应。
@@ -64,9 +69,18 @@ knock_knock/
 └── scripts/             本地校验与打包脚本
 ```
 
+## 通知
+
+结束后按全局及应用的节点细节通知设置发送成功次数、尝试次数、信赖已满跳过数，失败时附结束原因。关闭不发，仅失败只发失败，合并进入应用结束通知，逐条直接发送；手动停止不发摘要。
+
 ## 本地校验与打包
 
+CI 使用 OneDragon-Anyone/plugin-tools v1；保留本地 scripts 兼容现有校验命令。官方工具可克隆到忽略目录 `.plugin-tools` 后运行：
+
 ```shell
+git clone --depth 1 --branch v1 https://github.com/OneDragon-Anyone/plugin-tools.git .plugin-tools
+python .plugin-tools/scripts/validate_plugin.py --repo . --strict
+python .plugin-tools/scripts/build_zip.py --repo .
 python scripts/validate_plugin.py --strict
 python scripts/build_zip.py
 ```

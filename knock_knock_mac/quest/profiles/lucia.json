@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "character_id": "lucia",
+  "event_id": "lucia_special_recipe",
+  "contact_names": [
+    {
+      "text": "卢西娅",
+      "source": "observed",
+      "origin": "contacts_analyze 2026-12-03"
+    }
+  ],
+  "full_names": [
+    {
+      "text": "卢西娅·艾洛温",
+      "source": "observed",
+      "origin": "invite and exit confirmation fixtures 2026-12-03"
+    }
+  ],
+  "card_title": "特供食谱",
+  "meet_tracker_anchors": [
+    "和卢西娅在澄辉坪雕塑处见面"
+  ],
+  "arrival_intertitles": [
+    "和卢西娅在澄辉坪随便观门口见面了"
+  ],
+  "steps": [
+    {
+      "step_id": "opening_big_city",
+      "kind": "single",
+      "prompt_anchors": [
+        "我们大城市是这样的"
+      ],
+      "answers": [
+        {
+          "text": "我们大城市是这样的",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "opening_what_is_it",
+      "kind": "single",
+      "prompt_anchors": [
+        "是什么?"
+      ],
+      "answers": [
+        {
+          "text": "是什么?",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "recipe_answer",
+      "kind": "choice",
+      "prompt_anchors": [
+        "还有「夜魔使者」专属饮品食谱！"
+      ],
+      "answers": [
+        {
+          "text": "还有「夜魔使者」专属饮品食谱！",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "step_id": "coffee_choice",
+      "kind": "choice",
+      "prompt_anchors": [
+        "咖啡的奇特口味会非常新颖"
+      ],
+      "answers": [
+        {
+          "text": "咖啡的奇特口味会非常新颖",
+          "preferred": true,
+          "source": "observed",
+          "origin": "live dialogue observation 2026-12-03"
+        }
+      ],
+      "notes": "咖啡选项是按调查规则选第一项；对信赖值的影响未知"
+    }
+  ],
+  "exit_confirm_patterns": [
+    "是否结束与<name>的同行邀约？"
+  ],
+  "notes": "答案对信赖值的影响未知；到达幕间文字来源 world_arrival_analyze"
+}

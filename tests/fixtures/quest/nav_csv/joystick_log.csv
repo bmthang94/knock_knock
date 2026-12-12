@@ -1,0 +1,5 @@
+pulse,h,b,phi,x1,y1,x2,y2,meter_before_raw,meter_after_raw,marker_before,marker_after,progress,kind_norm,crop_pre,crop_post
+2,259,330.312818,71.312818,381,779,305.217441,753.367914,,,"Marker(x=153.5, y=130.5, kind='inside')","Marker(x=186.5, y=48.5, kind='edge')",,primary,joystick_log_02_pre.png,joystick_log_02_post.png
+3,262,30.768542,128.768542,381,779,318.625449,829.094066,,,"Marker(x=186.5, y=48.5, kind='edge')","Marker(x=157.5, y=60.5, kind='edge')",,primary,joystick_log_03_pre.png,joystick_log_03_post.png
+4,285.5,34.487373,108.987373,381,779,305.352776,805.028781,,,"Marker(x=157.5, y=60.5, kind='edge')","Marker(x=153.5, y=61.5, kind='edge')",,primary,joystick_log_04_pre.png,joystick_log_04_post.png
+5,288,34.271141,106.271141,381,779,304.204277,801.414658,,,"Marker(x=156.5, y=61.5, kind='edge')","Marker(x=152.5, y=59.5, kind='edge')",,primary,joystick_log_05_pre.png,joystick_log_05_post.png

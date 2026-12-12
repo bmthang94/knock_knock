@@ -1,0 +1,65 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫经常做这种事？",
+   "x": 1429,
+   "y": 546,
+   "width": 217,
+   "height": 34
+  },
+  {
+   "text": "千夏和爱芮不会介意吗？",
+   "x": 1431,
+   "y": 644,
+   "width": 263,
+   "height": 34
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 82,
+   "height": 37
+  },
+  {
+   "text": "桥梁搭好了，剩下的就看你们的了。",
+   "x": 699,
+   "y": 868,
+   "width": 499,
+   "height": 43
+  },
+  {
+   "text": "》",
+   "x": 1522,
+   "y": 958,
+   "width": 42,
+   "height": 38
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9999
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg29_analyze.json"
+}

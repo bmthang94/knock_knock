@@ -1,0 +1,60 @@
+
+===== pytest -q tests/test_quest_minimap.py tests/test_quest_shift.py tests/test_quest_focus.py | tail -n 40 =====
+........................................................................ [ 81%]
+................                                                         [100%]
+88 passed in 13.44s
+[exit=0]
+
+===== pytest -q tests/test_quest_errors.py | tail -n 30 =====
+.....                                                                    [100%]
+5 passed in 0.19s
+[exit=0]
+
+===== rg -n '[0-9]{9,}' tests/fixtures/quest =====
+[exit=1]
+
+===== pytest -q tests | tail -n 15 =====
+
+../../../../../../Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/zzz-od-test/test/conftest.py:89
+  /Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/zzz-od-test/test/conftest.py:89: PytestCollectionWarning: cannot collect test class 'TestContext' because it has a __init__ constructor (from: tests/test_trust_engine.py)
+    class TestContext(ZContext):
+
+../../../../../../Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/zzz-od-test/test/conftest.py:89
+  /Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/zzz-od-test/test/conftest.py:89: PytestCollectionWarning: cannot collect test class 'TestContext' because it has a __init__ constructor (from: tests/test_trust_flow.py)
+    class TestContext(ZContext):
+
+../../../../../../Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/zzz-od-test/test/conftest.py:89
+  /Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/zzz-od-test/test/conftest.py:89: PytestCollectionWarning: cannot collect test class 'TestContext' because it has a __init__ constructor (from: tests/test_trust_learn_app.py)
+    class TestContext(ZContext):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+745 passed, 5 warnings in 130.55s (0:02:10)
+[exit=0]
+
+===== python scripts/validate_plugin.py --repo . --strict =====
+PASS file README
+PASS file LICENSE
+PASS id knock_knock_mac
+PASS versionCode 9
+PASS risk automation,ocr,process
+PASS file knock_knock_mac/factory.py
+PASS file knock_knock_mac/const.py
+PASS APP_ID knock_knock_mac
+PASS file knock_knock_mac/__init__.py
+[exit=0]
+
+===== git diff --check =====
+[exit=0]
+
+===== summary =====
+new_tests=0 errors=0 rg=1 all_tests=0 validate=0 diff_check=0
+
+===== post-ruff pytest -q tests/test_quest_minimap.py tests/test_quest_shift.py tests/test_quest_focus.py | tail -n 20 =====
+........................................................................ [ 81%]
+................                                                         [100%]
+88 passed in 13.43s
+[exit=0]
+
+===== ruff check three new test files =====
+All checks passed!
+[exit=0]

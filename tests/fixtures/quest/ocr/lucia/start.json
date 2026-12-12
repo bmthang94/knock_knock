@@ -1,0 +1,75 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 75,
+   "y": 28,
+   "width": 65,
+   "height": 28
+  },
+  {
+   "text": "星期一",
+   "x": 226,
+   "y": 54,
+   "width": 111,
+   "height": 50
+  },
+  {
+   "text": "NE",
+   "x": 115,
+   "y": 68,
+   "width": 58,
+   "height": 47
+  },
+  {
+   "text": "AM New Eridu",
+   "x": 234,
+   "y": 103,
+   "width": 112,
+   "height": 20
+  },
+  {
+   "text": "和比利交谈",
+   "x": 119,
+   "y": 171,
+   "width": 113,
+   "height": 31
+  },
+  {
+   "text": "[点击]前往任务目标",
+   "x": 118,
+   "y": 205,
+   "width": 201,
+   "height": 33
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": true,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1391,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8004
+    },
+    {
+     "area_name": "功能导览",
+     "area_type": "template",
+     "x": 1785,
+     "y": 67,
+     "width": 54,
+     "height": 54,
+     "text": null,
+     "confidence": 0.9574
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_lucia/start_analyze.json"
+}

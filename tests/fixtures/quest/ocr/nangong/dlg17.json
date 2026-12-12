@@ -1,0 +1,58 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫想用这个换取协助?",
+   "x": 1430,
+   "y": 546,
+   "width": 264,
+   "height": 34
+  },
+  {
+   "text": "这也是「商业策略」的一部分?",
+   "x": 1428,
+   "y": 642,
+   "width": 328,
+   "height": 36
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "而我这里，正好有一套他一直在寻找的、我们首次登台的限定纪念卡...",
+   "x": 458,
+   "y": 868,
+   "width": 1002,
+   "height": 42
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9997
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg17_analyze.json"
+}

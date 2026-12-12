@@ -1,0 +1,79 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 75,
+   "y": 29,
+   "width": 65,
+   "height": 26
+  },
+  {
+   "text": "邀约同行",
+   "x": 236,
+   "y": 62,
+   "width": 114,
+   "height": 35
+  },
+  {
+   "text": "り",
+   "x": 380,
+   "y": 71,
+   "width": 34,
+   "height": 39
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "和卢西娅在澄辉坪雕塑处见面",
+   "x": 120,
+   "y": 172,
+   "width": 284,
+   "height": 30
+  },
+  {
+   "text": "逛街好有意思!",
+   "x": 662,
+   "y": 242,
+   "width": 150,
+   "height": 33
+  },
+  {
+   "text": "卢西娅",
+   "x": 710,
+   "y": 315,
+   "width": 72,
+   "height": 32
+  },
+  {
+   "text": "「环状命运」",
+   "x": 996,
+   "y": 340,
+   "width": 130,
+   "height": 37
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8031
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg07_analyze.json"
+}

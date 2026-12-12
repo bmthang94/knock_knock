@@ -1,0 +1,27 @@
+{
+ "ocr_texts": [
+  {
+   "text": "甲",
+   "x": 0,
+   "y": 129,
+   "width": 58,
+   "height": 100
+  },
+  {
+   "text": "卢西娅",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "矣，天好像快亮了，要不…",
+   "x": 760,
+   "y": 867,
+   "width": 397,
+   "height": 47
+  }
+ ],
+ "screens": [],
+ "source": ".od-test/nav_proto/evidence_lucia/dlg10_analyze.json"
+}

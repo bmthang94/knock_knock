@@ -1,0 +1,65 @@
+{
+ "ocr_texts": [
+  {
+   "text": "NEW!",
+   "x": 75,
+   "y": 28,
+   "width": 65,
+   "height": 26
+  },
+  {
+   "text": "NE",
+   "x": 115,
+   "y": 67,
+   "width": 59,
+   "height": 48
+  },
+  {
+   "text": "邀约同行",
+   "x": 236,
+   "y": 62,
+   "width": 114,
+   "height": 35
+  },
+  {
+   "text": "ACCOMPANY",
+   "x": 238,
+   "y": 101,
+   "width": 116,
+   "height": 21
+  },
+  {
+   "text": "和南宫羽在光映广场见面",
+   "x": 120,
+   "y": 173,
+   "width": 241,
+   "height": 29
+  },
+  {
+   "text": "南宫羽",
+   "x": 663,
+   "y": 376,
+   "width": 74,
+   "height": 36
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "大世界-普通",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "快捷手册",
+     "area_type": "template",
+     "x": 1589,
+     "y": 79,
+     "width": 51,
+     "height": 47,
+     "text": null,
+     "confidence": 0.8059
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/watch/w05_analyze.json"
+}

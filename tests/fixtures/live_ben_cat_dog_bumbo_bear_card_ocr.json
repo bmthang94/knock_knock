@@ -1,0 +1,80 @@
+{
+ "source": "real PlayCover frame 2026-11-28 (.od-test/evidence/p4_03_after_learn.png); probe.log entry truncated, coordinates per owner-verified OCR dump; UID not included",
+ "screen": "ben_dm_appointment_card_after_learn",
+ "size": [
+  1920,
+  1080
+ ],
+ "ocr": [
+  {
+   "text": "knock knock",
+   "x": 457,
+   "y": 154
+  },
+  {
+   "text": "X",
+   "x": 1579,
+   "y": 157
+  },
+  {
+   "text": "本",
+   "x": 741,
+   "y": 277
+  },
+  {
+   "text": "既然绳匠小姐感兴趣的话",
+   "x": 932,
+   "y": 334
+  },
+  {
+   "text": "您挑个方便的时间，我们在沿江步道碰头吧",
+   "x": 1029,
+   "y": 421
+  },
+  {
+   "text": "猫与狗与邦布与熊",
+   "x": 1158,
+   "y": 512
+  },
+  {
+   "text": "上午",
+   "x": 873,
+   "y": 680
+  },
+  {
+   "text": "下午",
+   "x": 1061,
+   "y": 680
+  },
+  {
+   "text": "夜晚",
+   "x": 1248,
+   "y": 679
+  },
+  {
+   "text": "凌晨",
+   "x": 1436,
+   "y": 678
+  },
+  {
+   "text": "加入日程",
+   "x": 1155,
+   "y": 766
+  },
+  {
+   "text": "以上为最新",
+   "x": 1152,
+   "y": 873
+  },
+  {
+   "text": "本",
+   "x": 394,
+   "y": 363
+  },
+  {
+   "text": "[待办]猫与狗与邦布与熊",
+   "x": 443,
+   "y": 398
+  }
+ ]
+}

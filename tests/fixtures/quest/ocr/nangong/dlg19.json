@@ -1,0 +1,51 @@
+{
+ "ocr_texts": [
+  {
+   "text": "跳过",
+   "x": 1701,
+   "y": 56,
+   "width": 71,
+   "height": 42
+  },
+  {
+   "text": "南宫羽",
+   "x": 918,
+   "y": 731,
+   "width": 84,
+   "height": 38
+  },
+  {
+   "text": "我们送上一点「小礼物」，让老人家高兴一下。他一高兴，说不定就愿意接个",
+   "x": 418,
+   "y": 844,
+   "width": 1083,
+   "height": 43
+  },
+  {
+   "text": "短期顾问的话，指导一下新工匠呢？",
+   "x": 419,
+   "y": 892,
+   "width": 508,
+   "height": 44
+  }
+ ],
+ "screens": [
+  {
+   "screen_name": "咖啡店",
+   "is_precise": false,
+   "areas": [
+    {
+     "area_name": "点单后跳过",
+     "area_type": "text",
+     "x": 1701,
+     "y": 56,
+     "width": 71,
+     "height": 42,
+     "text": "跳过",
+     "confidence": 0.9997
+    }
+   ]
+  }
+ ],
+ "source": ".od-test/nav_proto/evidence_c/dlg19_analyze.json"
+}
