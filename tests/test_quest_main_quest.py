@@ -1,3 +1,4 @@
+import math
 from dataclasses import replace
 from itertools import chain, repeat
 from pathlib import Path
@@ -6,9 +7,9 @@ import cv2
 import numpy as np
 import pytest
 
-from knock_knock_mac.quest.focus import FocusState, label_has_arrows
+from knock_knock_mac.quest.focus import FocusState, can_click_interact, interact_match, label_has_arrows
 from knock_knock_mac.quest.minimap import MarkerStyle, as_minimap, find_marker
-from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavStatus
+from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavSensors, NavStatus
 from knock_knock_mac.quest.ports import QuestPorts
 from knock_knock_mac.quest.profiles import QuestContactName, QuestProfile, QuestSource
 from knock_knock_mac.quest.screens import QuestScreen
@@ -83,14 +84,18 @@ def test_shop_text_is_not_a_nameplate() -> None:
     ) is FocusState.ABSENT
 
 
-def test_story_navigator_replays_a_pulse_on_plain_world() -> None:
-    pre, after = read_frame('pre_pulse'), read_frame('post_pulse')
+def story_profile() -> QuestProfile:
     npc = QuestContactName(NAME, QuestSource.OBSERVED, 'saved main-quest footage')
-    profile = QuestProfile(
+    return QuestProfile(
         character_id='story_npc', event_id='story_visit', contact_names=(npc,), full_names=(npc,),
         card_title='Story visit', meet_tracker_anchors=(ANCHOR,), arrival_intertitles=(), steps=(),
         exit_confirm_patterns=(),
     )
+
+
+def test_story_navigator_replays_a_pulse_on_plain_world() -> None:
+    pre, after = read_frame('pre_pulse'), read_frame('post_pulse')
+    profile = story_profile()
 
     def replay(config):
         frames = chain((read_frame('start'), pre, pre, pre), repeat(after))
@@ -120,3 +125,137 @@ def test_story_navigator_replays_a_pulse_on_plain_world() -> None:
     assert result.pulses == len(inputs) == 1
     assert result.log[0]['kind'] == 'face'
     assert result.log[0]['b'] is not None
+
+
+def test_ready_pose_dim_pair_needs_opt_in_and_clicks() -> None:
+    frame = read_frame('ready_pose')
+    items = [OcrItem(NAME, 1166, 220)]
+    assert label_has_arrows(frame, items, (NAME,)) is FocusState.AMBIGUOUS
+    assert label_has_arrows(frame, items, (NAME,), allow_dim_arrow=True) is FocusState.ARROWS
+    assert can_click_interact(frame, [FocusState.ARROWS, FocusState.ARROWS])
+    score, cx, cy = interact_match(frame)
+    assert score == pytest.approx(0.88036, abs=0.001) and (cx, cy) == (1576, 801)
+    marker = find_marker(frame, style=MarkerStyle.MAIN_QUEST)
+    assert marker is not None and marker.kind == 'inside'
+    assert (marker.x, marker.y) == pytest.approx((116.5, 101.5), abs=1.0)
+    assert frame[1010:, 1380:].max() == 0
+
+
+def replay_ready_pose(focus, config, label_x=1166, **sensor_overrides):
+    """Replay the saved focused pose: real frame, real marker/template, scripted focus evidence."""
+    frame = read_frame('ready_pose')
+    inputs = []
+    sleeps = []
+    events = []
+    items = [OcrItem(ANCHOR, 170, 194), OcrItem(NAME, label_x, 220)]
+
+    def joystick(*args):
+        inputs.append(args)
+        return True
+
+    def camera_drag(dx):
+        inputs.append(('drag', dx))
+        return True
+
+    ports = QuestPorts(
+        screenshot=lambda: frame,
+        ocr=lambda f, rect: list(items),
+        joystick=joystick,
+        camera_drag=camera_drag,
+        is_stopped=lambda: False,
+        sleep=lambda seconds: sleeps.append(seconds),
+    )
+    ports.input_context['_event_sink'] = lambda kind, fields: events.append((kind, fields))
+    nav = Navigator(ports, config, NavSensors(focus=focus, **sensor_overrides))
+    return nav.navigate(story_profile()), inputs, sleeps, events
+
+
+def ready_config(**overrides):
+    base = {
+        'allowed_world_screens': (QuestScreen.WORLD_PLAIN,),
+        'marker_style': MarkerStyle.MAIN_QUEST,
+        'allow_dim_focus_arrow': True,
+        'hold_plausible_focus': True,
+        'close_joy_radius': 45.0,
+    }
+    return NavConfig(**{**base, **overrides})
+
+
+def focus_states(events):
+    return [fields['focus_state'] for kind, fields in events if kind == 'nav_round']
+
+
+def hold_events(events):
+    return [fields for kind, fields in events if kind == 'focus_hold']
+
+
+def test_ready_pose_hold_confirms_focus_without_input() -> None:
+    calls = []
+
+    def focus(frame, items, names):
+        calls.append(1)
+        # The first normal round reads the frame at the default level (unresolved
+        # evidence on the actual capture); later reads allow the dim pair.
+        return label_has_arrows(frame, items, names, allow_dim_arrow=len(calls) > 3)
+
+    result, inputs, sleeps, events = replay_ready_pose(focus, ready_config())
+    assert result.status is NavStatus.FOCUSED
+    assert focus_states(events) == ['ambiguous', 'arrows', 'arrows']
+    assert [row['read'] for row in hold_events(events)] == [1, 2]
+    assert sleeps.count(0.4) == 2
+    assert inputs == []
+
+
+@pytest.mark.parametrize('state', [FocusState.AMBIGUOUS, FocusState.ARROWS])
+def test_ready_pose_unresolved_focus_stops_without_input(state) -> None:
+    """Unconfirmed focus evidence never falls back to steering, even for ARROWS
+    whose interact template never matches (no effective-plain fallback)."""
+    result, inputs, sleeps, events = replay_ready_pose(
+        lambda frame, items, names: state,
+        ready_config(),
+        can_click=lambda frame, states: False,
+    )
+    assert result.status is NavStatus.FOCUS_EXHAUSTED
+    assert result.note == 'focus_unresolved'
+    assert [row['read'] for row in hold_events(events)] == [1, 2, 3]
+    assert sleeps.count(0.4) == 3
+    assert inputs == []
+
+
+def test_ready_pose_plain_resume_faces_once_with_close_radius() -> None:
+    calls = []
+
+    def focus(frame, items, names):
+        calls.append(1)
+        count = len(calls)
+        if count <= 3:
+            return label_has_arrows(frame, items, names, allow_dim_arrow=False)
+        if count == 4:
+            return FocusState.PLAIN
+        return FocusState.ARROWS
+
+    result, inputs, _, events = replay_ready_pose(focus, ready_config())
+    assert result.status is NavStatus.FOCUSED
+    assert focus_states(events)[:2] == ['ambiguous', 'plain']
+    face_rows = [row for row in result.log if row['kind'] == 'face']
+    assert len(face_rows) == 1
+    assert face_rows[0]['radius'] == pytest.approx(45.0)
+    assert len(inputs) == 1
+    x2, y2 = inputs[0][0], inputs[0][1]
+    assert math.hypot(x2 - 381.0, y2 - 779.0) == pytest.approx(45.0, abs=0.5)
+
+
+@pytest.mark.parametrize(('label_x', 'expected', 'holds'), [
+    (1000, NavStatus.FOCUS_EXHAUSTED, 3),
+    (1400, NavStatus.LOST_TARGET, 0),
+])
+def test_ambiguous_hold_requires_close_marker_or_central_plate(label_x, expected, holds) -> None:
+    result, inputs, _, events = replay_ready_pose(
+        lambda frame, items, names: FocusState.AMBIGUOUS,
+        ready_config(),
+        label_x=label_x,
+        marker=lambda frame: None,
+    )
+    assert result.status is expected
+    assert len(hold_events(events)) == holds
+    assert inputs == []

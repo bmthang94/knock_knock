@@ -13,3 +13,4 @@ are transcribed from the screenshots.
 | `plain` | 12:40:39 | Plain nameplate and tracker |
 | `pinned`, `pinned_later` | 12:59:21, 12:59:44 | Orange ring overlaps the player near the window |
 | `shop_minimap` | 12:11:55 | Orange shop icon without the story star |
+| `ready_pose` | live harness run `story-nav-q1mk99tx`, `frame_0003` | Ready pose at the start of the click-enabled run: nameplate label `比利` at (1166, 220) per the run trace, dim arrow pair (ambiguous at the default level, ARROWS with `allow_dim_arrow`), interact template score 0.88036 at (1576, 801), inside marker at (116.5, 101.5). Keeps the tracker, minimap, nameplate and interact regions; OCR items are supplied by the tests. |

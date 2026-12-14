@@ -173,6 +173,8 @@ class NavConfig:
     feet_zone_px: float = 150.0
     marker_style: MarkerStyle = MarkerStyle.VIOLET
     allow_dim_focus_arrow: bool = False
+    hold_plausible_focus: bool = False
+    close_joy_radius: float | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,7 @@ class _Round:
     offscreen: tuple[bool, float | None]
     route_dots: tuple[RouteDot, ...] = ()
     elevation: MarkerElevation = MarkerElevation.UNKNOWN
+    last_marker: Marker | None = None
 
     @property
     def last(self) -> _Look:
@@ -368,14 +371,16 @@ class Navigator:
             for _ in range(self.cfg.max_rounds):
                 self._round_index += 1
                 rd = self._measure_round(names)
-                if rd.marker is not None and rd.marker.kind == 'inside':
-                    marker_dist = math.hypot(rd.marker.x - self.cfg.center[0], rd.marker.y - self.cfg.center[1])
-                    self._last_inside_marker = (rd.marker, marker_dist, self._round_index)
+                self._stop_if_focused(rd)
+                initial_marker = rd.marker
+                if self.cfg.hold_plausible_focus:
+                    rd = self._settle_focus(rd, names)
+                inside_marker = rd.marker if rd.marker is not None and rd.marker.kind == 'inside' else initial_marker
+                if inside_marker is not None and inside_marker.kind == 'inside':
+                    marker_dist = math.hypot(inside_marker.x - self.cfg.center[0], inside_marker.y - self.cfg.center[1])
+                    self._last_inside_marker = (inside_marker, marker_dist, self._round_index)
                 states = rd.states
                 arrows = len(states) >= 2 and tuple(states[-2:]) == (FocusState.ARROWS, FocusState.ARROWS)
-                if arrows and self.sensors.can_click(rd.last.frame, states[-2:]):
-                    note = 'facing_unknown' if self.facing_world is None else ''
-                    raise _Stop(NavStatus.FOCUSED, note)
                 if rd.marker is not None and states[-1] is not FocusState.ARROWS and self._face_target(rd, rd.marker):
                     continue
                 effective_last = states[-1]
@@ -661,7 +666,43 @@ class Navigator:
         })
         return _Pulse(state, shift, distance, theta, post)
 
-    def _measure_round(self, names: Sequence[str]) -> _Round:
+    def _stop_if_focused(self, rd: _Round) -> None:
+        states = rd.states[-2:]
+        if states == (FocusState.ARROWS, FocusState.ARROWS) and self.sensors.can_click(rd.last.frame, states):
+            raise _Stop(NavStatus.FOCUSED, 'facing_unknown' if self.facing_world is None else '')
+
+    def _settle_focus(self, rd: _Round, names: Sequence[str]) -> _Round:
+        """Hold position while the focus evidence is plausible but unconfirmed.
+
+        ARROWS already signals real proximity, so the hold never steers until
+        the state degrades to PLAIN/ABSENT; AMBIGUOUS only holds when the NPC
+        is independently close (fresh inside marker within 1.5 m) or the plate
+        sits in the central x band. Three still reads at 0.4 s either confirm
+        the click, degrade back to normal navigation, or stop unresolved.
+        """
+        state = rd.states[-1]
+        if state in (FocusState.PLAIN, FocusState.ABSENT):
+            return rd
+        if state is FocusState.AMBIGUOUS:
+            marker = rd.last_marker or rd.marker
+            label, _ = find_label(rd.last.obs.items, names)
+            close_marker = (
+                marker is not None and marker.kind == 'inside'
+                and math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) <= 1.5 * PX_PER_M
+            )
+            in_band = label is not None and self.cfg.label_x_lo <= label.x <= self.cfg.label_x_hi
+            if not (close_marker or in_band):
+                return rd
+        for read in range(3):
+            self._event('focus_hold', {'state': rd.states[-1].value, 'read': read + 1})
+            self._sleep(0.4)
+            rd = self._measure_round(names, still_from=rd)
+            self._stop_if_focused(rd)
+            if rd.states[-1] in (FocusState.PLAIN, FocusState.ABSENT):
+                return rd
+        raise _Stop(NavStatus.FOCUS_EXHAUSTED, 'focus_unresolved')
+
+    def _measure_round(self, names: Sequence[str], *, still_from: _Round | None = None) -> _Round:
         self._measure_index += 1
         self._pulse_facing_source = None
         self._pulse_facing_error = None
@@ -669,7 +710,13 @@ class Navigator:
         looks: list[_Look] = []
         markers: list[Marker | None] = []
         states: list[FocusState] = []
-        for index in range(self.cfg.heading_frames):
+        if still_from is not None:
+            keep = max(1, self.cfg.heading_frames - 1)
+            looks.extend(still_from.looks[-keep:])
+            states.extend(still_from.states[-keep:])
+            markers.append(still_from.last_marker)
+        reads = 1 if still_from is not None else self.cfg.heading_frames
+        for index in range(reads):
             if index:
                 self._sleep(self.cfg.heading_interval)
             look = self._look()
@@ -746,6 +793,7 @@ class Navigator:
             offscreen=self.sensors.offscreen(last.frame, last.obs.items),
             route_dots=route_dots,
             elevation=self.sensors.elevation(last.frame) if self.cfg.use_route_dots else MarkerElevation.UNKNOWN,
+            last_marker=last_marker,
         )
 
     def _count_progress(self, kind: str, progress: float) -> None:
@@ -898,6 +946,14 @@ class Navigator:
             return self.facing_world, None, None, 'estimate'
         return None, None, None, 'none'
 
+    def _close_radius(self, marker: Marker | None, radius: float) -> float:
+        walk = self.cfg.close_joy_radius
+        if walk is not None and marker is not None and marker.kind == 'inside':
+            dist = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
+            if dist <= 2.0 * PX_PER_M:
+                return min(walk, radius)
+        return radius
+
     def _close_alignment_step(self, rd: _Round, marker: Marker | None) -> bool:
         """PLAIN 时的近距面向/名牌伺服；发出一次脉冲才返回 True。"""
         if rd.states[-1] is not FocusState.PLAIN:
@@ -927,7 +983,8 @@ class Navigator:
             self._pulse_facing_error = error
             self._pulse_servo_dir = 'face'
             self._servo_dir = 'face'
-            pulse = self._send('face', h, bearing, phi, self.cfg.joy_radius, self.cfg.face_turn_hold, source=source)
+            radius = self._close_radius(marker, self.cfg.joy_radius)
+            pulse = self._send('face', h, bearing, phi, radius, self.cfg.face_turn_hold, source=source)
             self._face_turns += 1
             if pulse.state is MoveState.MOVED and pulse.d is not None and pulse.d > 8.0:
                 self._face_turns = self.cfg.face_max_turns
@@ -952,7 +1009,8 @@ class Navigator:
         self._pulse_servo_dir = servo_dir
         self._servo_dir = servo_dir
         bearing = (h + phi) % 360.0
-        self._send('servo', h, bearing, phi, self.cfg.joy_radius, self.cfg.short_hold, source=source)
+        radius = self._close_radius(rd.marker, self.cfg.joy_radius)
+        self._send('servo', h, bearing, phi, radius, self.cfg.short_hold, source=source)
         self._servo_pulses += 1
         return True
 
@@ -1016,7 +1074,8 @@ class Navigator:
         if self._face_turns >= self.cfg.face_max_turns:
             return False
         phi = joystick_phi(bearing, h)
-        pulse = self._send('face', h, bearing, phi, self.cfg.joy_radius, self.cfg.face_turn_hold, source=source)
+        radius = self._close_radius(marker, self.cfg.joy_radius)
+        pulse = self._send('face', h, bearing, phi, radius, self.cfg.face_turn_hold, source=source)
         self._face_turns += 1
         # 转向脉冲意外走出太远时，下一轮回到正常接近，不继续原地扫角。
         if pulse.state is MoveState.MOVED and pulse.d is not None and pulse.d > 8.0:
@@ -1287,7 +1346,7 @@ class Navigator:
                 return
             b = target_bearing(marker, center=self.cfg.center)
             phi = wrap180(joystick_phi(b, h) + alpha)
-            radius = self.cfg.joy_radius
+            radius = self._close_radius(marker, self.cfg.joy_radius)
             alpha_or_dir: float = alpha
             kind = 'focus_a'
         else:
@@ -1297,7 +1356,7 @@ class Navigator:
             marker = rd.marker
             b = target_bearing(marker, center=self.cfg.center) if marker is not None else None
             phi = direction
-            radius = self.cfg.nudge_radius
+            radius = self._close_radius(marker, self.cfg.nudge_radius)
             alpha_or_dir = direction
             kind = 'focus_b'
             source = 'absolute'

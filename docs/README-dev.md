@@ -148,5 +148,21 @@ the tracked NPC: the orange marker can be occluded at close range, and the
 fixed joystick pulse can overshoot. The installed plugin is not required;
 the harness runs the checkout's Navigator and is not included in its ZIP.
 
+The harness opts in to two companion-disabled Navigator options.
+`hold_plausible_focus` holds position instead of steering when the focus
+evidence is plausible but unconfirmed: an ARROWS state already signals real
+proximity, and an AMBIGUOUS state only holds while the NPC is independently
+close (fresh inside marker within 1.5 m) or the nameplate sits in the central
+x band. The hold takes up to three still readings 0.4 s apart; it stops with
+`focus_unresolved` (`FOCUS_EXHAUSTED`) without sending any movement input when
+the state never confirms nor degrades to PLAIN/ABSENT — for example when the
+interact button template never matches despite stable arrows. In the saved
+click-enabled run, the initial visible arrow pair read AMBIGUOUS; the
+Navigator then steered away from the ready pose.
+`close_joy_radius=45.0` caps the face/servo/focus joystick radius at 45 px
+(instead of the default 80) while the inside marker is within 2 m to
+reduce overshoot during close-range corrections; the cap never
+enlarges a smaller radius such as the 5 px focus nudge.
+
 TODO: Evaluate releasing a joystick hold as soon as focus arrows appear
 after reviewing the blocking-pulse traces.

@@ -35,6 +35,7 @@ _TRACKER_EXCLUSION: tuple[int, int, int, int] = (0, 130, 470, 340)
 _HUD_TOP_EXCLUSION: tuple[int, int, int, int] = (0, 0, 700, 130)
 WHITE_LEVEL = 200
 _DIM_ARROW_LEVEL = 185
+_DIM_PAIR_LEVEL = 175
 _DIM_ARROW_MIN_AREA_RATIO = 0.25
 INTERACT_THRESHOLD = 0.85
 INTERACT_CENTER: tuple[int, int] = (1576, 801)
@@ -204,6 +205,24 @@ def _classify_label(frame: Any, item: OcrItem, *, allow_dim_arrow: bool = False)
             ratio = dim_ok[0].area / bright_ok[0].area
             if _DIM_ARROW_MIN_AREA_RATIO <= ratio <= _ARROW_AREA_RATIO[1]:
                 return FocusState.ARROWS
+    if allow_dim_arrow:
+        low_left, low_right = _arrow_sides(_clusters(gray > _DIM_PAIR_LEVEL, x0, y0), text)
+        if len(low_left) == len(low_right) == 1:
+            # A clipped or noisy text cluster can be taller than the arrows.
+            # Validate the weaker glyph against its aligned, brighter partner.
+            pairs = ((low_left[0], low_right[0], left), (low_right[0], low_left[0], right))
+            for anchor, weak, cores in pairs:
+                if (
+                    _valid_arrow(anchor, text)
+                    and any(
+                        anchor.x0 <= core.x0 <= core.x1 <= anchor.x1 and core.area >= _ARROW_MIN_AREA
+                        for core in cores
+                    )
+                    and _valid_arrow(weak, anchor)
+                    and abs(weak.center_y - anchor.center_y) <= 4
+                    and _DIM_ARROW_MIN_AREA_RATIO <= weak.area / anchor.area <= 1.0
+                ):
+                    return FocusState.ARROWS
     quiet = all(c.area < _NOISE_AREA for c in left + right)
     return FocusState.PLAIN if quiet else FocusState.AMBIGUOUS
 

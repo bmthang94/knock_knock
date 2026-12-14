@@ -1,6 +1,7 @@
 """Navigator 状态机测试：确定性二维假世界，不触碰游戏与真实睡眠。"""
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -952,3 +953,17 @@ def test_camera_bearing_missing_port_no_crash() -> None:
     cfg = NavConfig(max_pulses=3, max_seconds=20.0, camera_bearing_enabled=True, allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN))
     Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
     assert drags == []
+
+
+@pytest.mark.parametrize(('close_joy_radius', 'expected'), [(None, 80.0), (45.0, 45.0)])
+def test_close_face_pulse_radius_honors_close_joy_radius(close_joy_radius, expected) -> None:
+    cfg = NavConfig(close_joy_radius=close_joy_radius)
+    world = SimWorld(npc_x=0.0, npc_y=-8.0, heading=0.0, facing=0.0)
+    result = run_world_seeded(world, cfg)
+    assert result.status is NavStatus.FOCUSED
+    face_rows = [row for row in result.log if row['kind'] == 'face']
+    assert face_rows
+    for row in face_rows:
+        assert row['radius'] == pytest.approx(expected)
+        assert math.hypot(row['joy_x2'] - 381.0, row['joy_y2'] - 779.0) == pytest.approx(expected, abs=0.5)
+    assert_limits(result, cfg)
