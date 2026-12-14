@@ -178,5 +178,16 @@ run, watch the sign and absolute error of each `camera_bearing` trace event,
 especially near marker overlap and unregistered drags. Both options are
 opt-in and isolated from default Trust and companion behavior.
 
+`use_lit_interact=True` lets the Navigator confirm interaction readiness from
+the illuminated action button itself: two consecutive lit reads require a
+bright fraction of at least 0.035 both in the button crop and at its center,
+plus a centered template match of at least 0.75. The existing alternative is
+two consecutive arrow reads plus the legacy 0.85 template. The Navigator
+samples the button before and after joystick pulses and pauses for a
+confirmation read if it sees light. The outer brightness score appears in
+`interact_check_read` and `nav_round` events. The light shows that something
+nearby can be interacted with, not that it is the tracked NPC; isolate the
+target before enabling the click.
+
 TODO: Evaluate releasing a joystick hold as soon as focus arrows appear
 after reviewing the blocking-pulse traces.

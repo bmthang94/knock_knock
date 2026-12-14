@@ -38,12 +38,16 @@ _DIM_ARROW_LEVEL = 185
 _DIM_PAIR_LEVEL = 175
 _DIM_ARROW_MIN_AREA_RATIO = 0.25
 INTERACT_THRESHOLD = 0.85
+_LIT_INTERACT_MATCH_THRESHOLD = 0.75
+_INTERACT_LIT_FRACTION = 0.035
 INTERACT_CENTER: tuple[int, int] = (1576, 801)
 INTERACT_TOLERANCE = 12
 CLICK_STABLE_FRAMES = 2
 
 _ASSET = Path(__file__).parent.parent / 'trust' / 'assets' / 'ben-interact.png'
 _INTERACT_SEARCH = (1500, 740, 1650, 870)
+_INTERACT_LIT_RECT = (1510, 740, 1645, 870)
+_INTERACT_LIT_INNER = (1536, 756, 1616, 846)
 _BAND_HALF_HEIGHT = 22
 _SEARCH_HALF_WIDTH = 190
 _CLUSTER_GAP = 10
@@ -269,16 +273,51 @@ def interact_match(frame: Any) -> tuple[float, int, int] | None:
     )
 
 
-def interact_ready(frame: Any) -> bool:
-    """交互按钮模板匹配成立。只是必要条件：NPC 没取景时也会匹配，不能单独当作点击依据。"""
+def _interact_visible(frame: Any, threshold: float) -> bool:
     match = interact_match(frame)
     if match is None:
         return False
     score, cx, cy = match
     return (
-        score >= INTERACT_THRESHOLD
+        score >= threshold
         and abs(cx - INTERACT_CENTER[0]) <= INTERACT_TOLERANCE
         and abs(cy - INTERACT_CENTER[1]) <= INTERACT_TOLERANCE
+    )
+
+
+def interact_ready(frame: Any) -> bool:
+    """交互按钮模板匹配成立。只是必要条件：NPC 没取景时也会匹配，不能单独当作点击依据。"""
+    return _interact_visible(frame, INTERACT_THRESHOLD)
+
+
+def _bright_fraction(frame: Any, rect: tuple[int, int, int, int]) -> float | None:
+    left, top, right, bottom = rect
+    if frame is None or getattr(frame, 'ndim', 0) != 3 or frame.shape[2] != 3:
+        return None
+    if frame.shape[0] < bottom or frame.shape[1] < right:
+        return None
+    gray = cv2.cvtColor(frame[top:bottom, left:right], cv2.COLOR_BGR2GRAY)
+    return float(np.mean(gray > WHITE_LEVEL))
+
+
+def interact_lit_score(frame: Any) -> float | None:
+    """Return the bright-pixel fraction in the action-button crop, if available."""
+    return _bright_fraction(frame, _INTERACT_LIT_RECT)
+
+
+def interact_lit(frame: Any, *, score: float | None = None) -> bool:
+    """Detect the illuminated action button, not just its visible outline."""
+    if score is None:
+        score = interact_lit_score(frame)
+    if score is None or score < _INTERACT_LIT_FRACTION:
+        return False
+    # Bright pixels beside the button can leak into the outer crop.
+    inner = _bright_fraction(frame, _INTERACT_LIT_INNER)
+    # The moving highlight changes the template score, even when the button is unobstructed.
+    return (
+        inner is not None
+        and inner >= _INTERACT_LIT_FRACTION
+        and _interact_visible(frame, _LIT_INTERACT_MATCH_THRESHOLD)
     )
 
 

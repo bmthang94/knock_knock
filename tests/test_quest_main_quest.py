@@ -7,7 +7,15 @@ import cv2
 import numpy as np
 import pytest
 
-from knock_knock_mac.quest.focus import FocusState, can_click_interact, interact_match, label_has_arrows
+from knock_knock_mac.quest.focus import (
+    FocusState,
+    can_click_interact,
+    interact_lit,
+    interact_lit_score,
+    interact_match,
+    interact_ready,
+    label_has_arrows,
+)
 from knock_knock_mac.quest.minimap import MarkerStyle, as_minimap, find_marker, marker_stable
 from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavSensors, NavStatus
 from knock_knock_mac.quest.ports import QuestPorts
@@ -342,3 +350,172 @@ def test_close_camera_bearing_replays_move_0008() -> None:
     assert drags == [244]
     assert inputs == []
     assert result.log[0]['kind'] == 'camera_bearing'
+
+
+LIT_FRACTION = 0.035
+
+
+def read_lit_frame(name: str) -> np.ndarray:
+    frame = cv2.imread(str(FIXTURES / 'main_quest' / 'lit' / f'{name}.png'))
+    assert frame is not None
+    return frame
+
+
+@pytest.mark.parametrize(('name', 'lit'), [
+    ('arrival_0008', False),
+    ('arrival_0009', False),
+    ('arrival_0010', True),
+    ('arrival_0011', True),
+    ('arrival_0013', True),
+    ('arrival_0016', True),
+    ('click_0001', True),
+    ('click_0002', True),
+    ('click_0003', True),
+    ('click_0004', True),
+    ('click_0005', False),
+    ('click_0042', True),
+    ('click_0043', True),
+    ('click_0046', True),
+    ('click_0047', True),
+    ('click_0052', False),
+    ('click_0053', True),
+    ('click_0054', True),
+    ('click_0057', True),
+    ('click_0058', False),
+])
+def test_interact_lit_brightness_and_template(name, lit) -> None:
+    frame = read_lit_frame(name)
+    score = interact_lit_score(frame)
+    assert score is not None
+    if lit:
+        assert score > LIT_FRACTION
+        assert interact_lit(frame)
+    else:
+        # Template-positive unlit samples still fail the brightness gate.
+        assert score < LIT_FRACTION
+        assert interact_ready(frame)
+        assert not interact_lit(frame)
+
+
+def test_interact_lit_rejects_covered_bright_patch() -> None:
+    frame = read_lit_frame('click_0001').copy()
+    frame[740:870, 1500:1650] = 255
+    assert interact_lit_score(frame) > LIT_FRACTION
+    assert not interact_lit(frame)
+
+
+@pytest.mark.parametrize('shape', [(100, 100, 3), (1080, 1920)])
+def test_interact_lit_score_none_on_invalid_or_cropped(shape) -> None:
+    assert interact_lit_score(np.zeros(shape, dtype=np.uint8)) is None
+    assert not interact_lit(np.zeros(shape, dtype=np.uint8))
+
+
+def lit_config(**overrides):
+    base = {
+        'allowed_world_screens': (QuestScreen.WORLD_PLAIN,),
+        'marker_style': MarkerStyle.MAIN_QUEST,
+        'allow_dim_focus_arrow': True,
+        'hold_plausible_focus': True,
+        'close_joy_radius': 45.0,
+        'use_lit_interact': True,
+    }
+    return NavConfig(**{**base, **overrides})
+
+
+def replay_lit_frames(frames, config, sensors=None):
+    """Replay an explicit frame queue with tracker-only OCR; collect all input."""
+    inputs = []
+    events = []
+    queue = chain(frames, repeat(frames[-1]))
+
+    ports = QuestPorts(
+        screenshot=lambda: next(queue),
+        ocr=lambda f, rect: [OcrItem(ANCHOR, 170, 194)],
+        joystick=lambda *args: inputs.append(('joystick', args)) or True,
+        camera_drag=lambda dx: inputs.append(('drag', dx)) or True,
+        is_stopped=lambda: False,
+        sleep=lambda seconds: None,
+    )
+    ports.input_context['_event_sink'] = lambda kind, fields: events.append((kind, fields))
+    result = Navigator(ports, config, sensors).navigate(story_profile())
+    return result, inputs, events
+
+
+@pytest.mark.parametrize('force_focus', [None, FocusState.AMBIGUOUS])
+def test_lit_button_focuses_without_input_on_click_run_frames(force_focus) -> None:
+    frames = [read_lit_frame(f'click_{n:04d}') for n in (1, 2, 3, 4)]
+    sensors = None
+    if force_focus is not None:
+        sensors = NavSensors(focus=lambda frame, items, names: force_focus)
+    result, inputs, events = replay_lit_frames(frames, lit_config(), sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert inputs == []
+    rounds = [fields for kind, fields in events if kind == 'nav_round']
+    assert rounds
+    assert rounds[0]['focus_state'] in ('absent', 'ambiguous')
+    assert rounds[0]['interact_lit'] and rounds[0]['interact_lit_score'] > LIT_FRACTION
+    assert any(kind == 'interact_confirmed' for kind, _fields in events)
+
+
+def test_lit_confirmed_after_single_pulse_stops_without_shift() -> None:
+    from knock_knock_mac.quest.shift import Shift
+
+    frames = [read_lit_frame(f'arrival_{n:04d}') for n in (8, 9, 8, 8, 10, 11)]
+    shift_calls = []
+
+    def shift(a, b):
+        shift_calls.append(1)
+        return Shift(0, 0, 1, 0, 0, 1, 4)
+
+    sensors = NavSensors(shift=shift, facing=lambda frame: 0.0)
+    result, inputs, events = replay_lit_frames(frames, lit_config(), sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert len(inputs) == 1 and inputs[0][0] == 'joystick'
+    assert result.pulses == 1
+    assert result.log[0]['kind'] == 'face'
+    assert 'interact_lit_after_pulse' in result.log[0]['note']
+    assert shift_calls == []
+    phases = [fields['phase'] for kind, fields in events if kind == 'interact_check_read']
+    assert 'post_pulse' in phases and 'post_pulse_confirm' in phases
+
+
+def test_lone_lit_on_last_round_read_holds_and_confirms_without_moving() -> None:
+    frames = [read_lit_frame('arrival_0008'), read_lit_frame('arrival_0008'),
+              read_lit_frame('arrival_0010'), read_lit_frame('arrival_0011')]
+    result, inputs, events = replay_lit_frames(frames, lit_config())
+    assert result.status is NavStatus.FOCUSED
+    assert inputs == []
+    holds = hold_events(events)
+    assert len(holds) == 1 and holds[0]['interact_lit'] is True
+
+
+def test_lit_positives_interrupted_by_dim_are_not_consecutive() -> None:
+    frames = [
+        read_lit_frame('arrival_0010'), read_lit_frame('arrival_0008'),
+        read_lit_frame('arrival_0011'), read_lit_frame('arrival_0008'),
+    ]
+    result, inputs, events = replay_lit_frames(frames, lit_config(max_rounds=1))
+    assert result.status is not NavStatus.FOCUSED
+    assert not any(kind == 'interact_confirmed' for kind, _fields in events)
+
+
+def test_interact_lit_rejects_bright_leak_beside_button() -> None:
+    """Solid white patch in the corner of the outer crop: template still centered,
+    outer fraction passes, but the inner rect stays dark."""
+    frame = read_lit_frame('arrival_0008').copy()
+    frame[840:867, 1618:1645] = 255
+    assert interact_ready(frame)
+    assert interact_lit_score(frame) > LIT_FRACTION
+    assert not interact_lit(frame)
+
+
+def test_lit_detected_before_pulse_stops_without_input() -> None:
+    """Button already lit on the pre-pulse read: confirm and stop, never send input."""
+    frames = [read_lit_frame(f'arrival_{n:04d}') for n in (8, 9, 8, 10, 11)]
+    sensors = NavSensors(facing=lambda frame: 0.0)
+    result, inputs, events = replay_lit_frames(frames, lit_config(), sensors)
+    assert result.status is NavStatus.FOCUSED
+    assert result.pulses == 0
+    assert inputs == []
+    phases = [fields['phase'] for kind, fields in events if kind == 'interact_check_read']
+    assert phases == ['pre_pulse', 'pre_pulse_confirm']

@@ -25,3 +25,21 @@ outline and shifts the Hough fit. In close movement frames the player arrow
 overlaps the ring, so its white wings inflate the white-pixel count. Both effects defeated the earlier
 fixed dark-outline/white-trim thresholds while a real shop icon still fails
 them (dense white trim adjacent to the ring, no yellow player-arrow center).
+
+## Lit interact fixtures
+
+`lit/arrival_####.png` (arrival run `story-nav-ud0ezphb`) and
+`lit/click_####.png` (click-enabled run `story-nav-q1mk99tx`) are full-size
+zero-filled frames keeping only the interact search crop `[740:870,1500:1650]`;
+the frames used in replays (`arrival_0008`-`arrival_0011`,
+`click_0001`-`click_0004`) additionally keep the minimap region. The UID area
+is entirely black. Measured bright-pixel fractions `(gray > 200).mean()` in
+`[740:870,1510:1645]`: unlit frames read 0.0094, illuminated positives read
+0.0572-0.2361; in the inner rect `[756:846,1536:1616]` all unlit frames read
+0.0 while the weakest positive reads 0.0636 (max 0.3621). The lit acceptance
+is fraction >= 0.035 in BOTH regions plus the interact template at a lit-only
+minimum of 0.75 (the moving highlight drops some real positives to
+0.758-0.847, below the legacy 0.85 used by the arrow path); the inner gate
+rejects bright leakage beside the button, e.g. a covered corner patch that
+still leaves the template centered. The light is generic interact readiness,
+not proof that the correct NPC is targeted.

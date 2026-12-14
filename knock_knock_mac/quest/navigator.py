@@ -14,7 +14,7 @@ from typing import Any
 from .blocked import BlockKey, BlockedMemory
 from .camera import CENTER_TOLERANCE_PX, camera_dx_for_degrees, facing_error_deg
 from .errors import ReasonCode
-from .focus import FocusState, can_click_interact, label_has_arrows, offscreen_indicator
+from .focus import FocusState, can_click_interact, interact_lit, interact_lit_score, label_has_arrows, offscreen_indicator
 from .geometry import (
     drag_target,
     expected_theta,
@@ -177,6 +177,7 @@ class NavConfig:
     close_joy_radius: float | None = None
     marker_gap_rounds: int = 0
     close_camera_bearing_m: float | None = None
+    use_lit_interact: bool = False
 
 
 @dataclass(frozen=True)
@@ -215,6 +216,8 @@ class _Look:
     frame: Any
     obs: QuestObservation
     screen: QuestScreen
+    lit_score: float | None = None
+    button_lit: bool = False
 
 
 @dataclass(frozen=True)
@@ -376,7 +379,7 @@ class Navigator:
                 rd = self._measure_round(names)
                 self._stop_if_focused(rd)
                 initial_marker = rd.marker
-                if self.cfg.hold_plausible_focus:
+                if self.cfg.hold_plausible_focus or rd.last.button_lit:
                     rd = self._settle_focus(rd, names)
                 inside_marker = rd.marker if rd.marker is not None and rd.marker.kind == 'inside' else initial_marker
                 if inside_marker is not None and inside_marker.kind == 'inside':
@@ -507,7 +510,8 @@ class Navigator:
             obs = self.sensors.observe(frame)
             screen, _ = classify(obs)
             if screen in self.cfg.allowed_world_screens:
-                return _Look(frame, obs, screen)
+                score, lit = self._read_lit(frame)
+                return _Look(frame, obs, screen, score, lit)
             last = _Look(frame, obs, screen)
             last_screen = screen
             if screen in (QuestScreen.DIALOGUE, QuestScreen.CHOICE, QuestScreen.INTERTITLE):
@@ -565,6 +569,11 @@ class Navigator:
         """发送一次摇杆脉冲并测量位移；focus 类脉冲只发送不测量。"""
         self._guard(True)
         pre = self._look()
+        if pre.button_lit:
+            self._event('interact_check_read', {'phase': 'pre_pulse', 'score': pre.lit_score, 'lit': True})
+            pre = self._confirm_lit_read('pre_pulse_confirm')
+            if pre.button_lit:
+                self._stop_lit()
         x2, y2 = drag_target(self.cfg.joy_center, phi, radius)
         if self.elapsed + self.cfg.pulse_move + hold + self.cfg.settle > self.cfg.max_seconds:
             raise _Stop(NavStatus.TIMEOUT_NAV, 'limit')
@@ -595,6 +604,7 @@ class Navigator:
         self.elapsed += self.cfg.pulse_move + hold
         self._sleep(self.cfg.settle)
         post = self.ports.screenshot()
+        lit_ready = self._post_pulse_lit(post, 'post_pulse')
 
         state: MoveState | None = None
         shift: Shift | None = None
@@ -603,25 +613,35 @@ class Navigator:
         note = ''
         ambiguous_retry = False
         ambiguous_unresolved = False
-        if kind not in ('focus_a', 'focus_b'):
+        if lit_ready:
+            note = 'interact_lit_after_pulse'
+        elif kind not in ('focus_a', 'focus_b'):
             shift = self.sensors.shift(pre.frame, post)
             state = classify_move(shift)
             if state is MoveState.AMBIGUOUS:
                 self._emit(ReasonCode.SHIFT_AMBIGUOUS)
                 self._sleep(self.cfg.ambiguous_wait)
                 post2 = self.ports.screenshot()
-                shift2 = self.sensors.shift(pre.frame, post2)
+                lit_ready = self._post_pulse_lit(post2, 'post_retry')
                 ambiguous_retry = True
-                if classify_move(shift2) is not MoveState.AMBIGUOUS:
-                    shift = shift2
-                    state = classify_move(shift2)
+                if lit_ready:
                     post = post2
+                    state = None
+                    shift = None
+                    note = 'interact_lit_after_pulse'
                 else:
-                    state = MoveState.STILL
-                    ambiguous_unresolved = True
-                    note = 'ambiguous_twice'
-            distance = math.hypot(shift.dx, shift.dy)
-            theta = theta_move(shift)
+                    shift2 = self.sensors.shift(pre.frame, post2)
+                    if classify_move(shift2) is not MoveState.AMBIGUOUS:
+                        shift = shift2
+                        state = classify_move(shift2)
+                        post = post2
+                    else:
+                        state = MoveState.STILL
+                        ambiguous_unresolved = True
+                        note = 'ambiguous_twice'
+            if shift is not None:
+                distance = math.hypot(shift.dx, shift.dy)
+                theta = theta_move(shift)
         else:
             note = 'focus_no_measure'
         if self._pending_note:
@@ -671,6 +691,8 @@ class Navigator:
             'marker_after': self._marker_fields(marker_after),
             'elapsed_s': self.elapsed,
         })
+        if lit_ready:
+            self._stop_lit()
         return _Pulse(state, shift, distance, theta, post)
 
     def _coast_marker_gap(self, rd: _Round) -> bool:
@@ -698,39 +720,84 @@ class Navigator:
         self._sleep(self.cfg.lost_wait)
         return True
 
+    def _read_lit(self, frame: Any) -> tuple[float | None, bool]:
+        if not self.cfg.use_lit_interact:
+            return None, False
+        score = interact_lit_score(frame)
+        return score, score is not None and interact_lit(frame, score=score)
+
+    def _stop_lit(self) -> None:
+        self._guard(False)
+        self._event('interact_confirmed', {'source': 'lit'})
+        raise _Stop(NavStatus.FOCUSED, 'facing_unknown' if self.facing_world is None else '')
+
+    def _confirm_lit_read(self, phase: str) -> _Look:
+        self._sleep(self.cfg.heading_interval)
+        look = self._look()
+        self._event('interact_check_read', {'phase': phase, 'score': look.lit_score, 'lit': look.button_lit})
+        return look
+
+    def _post_pulse_lit(self, frame: Any, phase: str) -> bool:
+        if not self.cfg.use_lit_interact:
+            return False
+        score, lit = self._read_lit(frame)
+        self._event('interact_check_read', {'phase': phase, 'score': score, 'lit': lit})
+        if not lit:
+            return False
+        screen, _ = classify(self.sensors.observe(frame))
+        if screen not in self.cfg.allowed_world_screens:
+            raise _Stop(NavStatus.UNSAFE_SCREEN, screen.value)
+        return self._confirm_lit_read(f'{phase}_confirm').button_lit
+
     def _stop_if_focused(self, rd: _Round) -> None:
+        looks = rd.looks[-2:]
+        if len(looks) == 2 and all(look.button_lit for look in looks):
+            self._stop_lit()
         states = rd.states[-2:]
         if states == (FocusState.ARROWS, FocusState.ARROWS) and self.sensors.can_click(rd.last.frame, states):
             raise _Stop(NavStatus.FOCUSED, 'facing_unknown' if self.facing_world is None else '')
 
+    def _plausible_focus(self, rd: _Round, names: Sequence[str]) -> bool:
+        """ARROWS already signals real proximity; AMBIGUOUS is plausible only when
+        the NPC is independently close (fresh inside marker within 1.5 m) or the
+        plate sits in the central x band."""
+        if not self.cfg.hold_plausible_focus:
+            return False
+        state = rd.states[-1]
+        if state in (FocusState.PLAIN, FocusState.ABSENT):
+            return False
+        if state is FocusState.ARROWS:
+            return True
+        marker = rd.last_marker or rd.marker
+        label, _ = find_label(rd.last.obs.items, names)
+        close_marker = (
+            marker is not None and marker.kind == 'inside'
+            and math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) <= 1.5 * PX_PER_M
+        )
+        in_band = label is not None and self.cfg.label_x_lo <= label.x <= self.cfg.label_x_hi
+        return close_marker or in_band
+
     def _settle_focus(self, rd: _Round, names: Sequence[str]) -> _Round:
         """Hold position while the focus evidence is plausible but unconfirmed.
 
-        ARROWS already signals real proximity, so the hold never steers until
-        the state degrades to PLAIN/ABSENT; AMBIGUOUS only holds when the NPC
-        is independently close (fresh inside marker within 1.5 m) or the plate
-        sits in the central x band. Three still reads at 0.4 s either confirm
-        the click, degrade back to normal navigation, or stop unresolved.
+        A lit interact button is sufficient to hold position while awaiting
+        a second lit read; otherwise the
+        state must be plausible per `_plausible_focus`. Three still reads at
+        0.4 s either confirm the click, degrade back to normal navigation, or
+        stop unresolved. A lone lit reading never steers nor clicks that round.
         """
-        state = rd.states[-1]
-        if state in (FocusState.PLAIN, FocusState.ABSENT):
+        if not rd.last.button_lit and not self._plausible_focus(rd, names):
             return rd
-        if state is FocusState.AMBIGUOUS:
-            marker = rd.last_marker or rd.marker
-            label, _ = find_label(rd.last.obs.items, names)
-            close_marker = (
-                marker is not None and marker.kind == 'inside'
-                and math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) <= 1.5 * PX_PER_M
-            )
-            in_band = label is not None and self.cfg.label_x_lo <= label.x <= self.cfg.label_x_hi
-            if not (close_marker or in_band):
-                return rd
         for read in range(3):
-            self._event('focus_hold', {'state': rd.states[-1].value, 'read': read + 1})
+            self._event('focus_hold', {
+                'state': rd.states[-1].value,
+                'read': read + 1,
+                'interact_lit': rd.last.button_lit,
+            })
             self._sleep(0.4)
             rd = self._measure_round(names, still_from=rd)
             self._stop_if_focused(rd)
-            if rd.states[-1] in (FocusState.PLAIN, FocusState.ABSENT):
+            if not rd.last.button_lit and rd.states[-1] in (FocusState.PLAIN, FocusState.ABSENT):
                 return rd
         raise _Stop(NavStatus.FOCUS_EXHAUSTED, 'focus_unresolved')
 
@@ -755,6 +822,8 @@ class Navigator:
             looks.append(look)
             markers.append(self.sensors.marker(look.frame))
             states.append(self.sensors.focus(look.frame, look.obs.items, names))
+            if len(looks) >= 2 and looks[-1].button_lit and looks[-2].button_lit:
+                break
         frames = tuple(look.frame for look in looks)
         h_fan = self.sensors.heading(frames)
         last_marker = markers[-1]
@@ -802,6 +871,8 @@ class Navigator:
             'label': None if label is None or label_ambiguous else {'x': label.x, 'y': label.y, 'w': label.w, 'h': label.h},
             'focus_state': states[-1].value,
             'arrows_stable_count': arrows_stable,
+            'interact_lit_score': last.lit_score,
+            'interact_lit': last.button_lit,
             'camera_heading_deg': None if h_fan is None else h_fan[0],
             'facing_world_deg': self.facing_world,
             'facing_deg': facing_deg,
