@@ -111,3 +111,42 @@ plugins/knock_knock_bmthang94/  仓库根（github.com/bmthang94/knock_knock，k
 发版走官方模板的工作流：改 `plugin.json` 的 `version` 并把 `versionCode` 加 1，
 推 `v<version>` tag，Actions 校验、打包 `knock_knock_mac.zip` 并传 Release。
 上架提交用插件市场的「提交插件」页，本仓 `README.md` 会作为详情页展示。
+
+## Live main-quest Navigator harness
+
+From the repository root, with the dedicated OneDragon MCP server already
+running at `http://127.0.0.1:23001/mcp` and the ordinary world showing the
+active story tracker, use the OneDragon Python environment:
+
+```bash
+PY=/Volumes/ExternalSSD/Developer/ZenlessZoneZero-OneDragon-mac/.venv/bin/python
+"$PY" -m scripts.live_nav_harness --npc '比利' --anchor '和比利交谈' --dry-run
+"$PY" -m scripts.live_nav_harness --npc '比利' --anchor '和比利交谈'
+"$PY" -m scripts.live_nav_harness --npc '比利' --anchor '和比利交谈' --click-on-focused
+```
+
+Dry-run makes only capture and analysis requests, even if combined with
+`--click-on-focused`. The other modes can move the player. Only the last
+command can interact: after `FOCUSED`, it sends one click and checks for an
+observed departure from the ordinary world within 1.5 seconds of click
+acknowledgment. It does not play the dialogue. A `null` departure result means
+the click or observation could not be confirmed. A `false` result means the
+world was observed but no departure was seen within the available window.
+
+The script prints a unique run directory under
+`~/.orca/bots/ceo/scratch/kk-nav/nav_runs/` (override with `--out-root` outside
+the repository). `trace.jsonl` records screen checks, Navigator rounds and
+pulse outcomes, input intents/results, the Navigator log and stop status, and
+any post-click screen check. A UID-redacted PNG is saved on the first capture
+and every `--frame-every` captures thereafter (default 5).
+
+The defaults are `--max-pulses 40` and `--max-seconds 180`. The wall-clock
+budget also applies to MCP requests during navigation; it cannot cancel an
+input already accepted by the backend. An unreadable or non-world MCP screen
+stops input, as does a missing tracker anchor on the first frame. Test near
+the tracked NPC: the orange marker can be occluded at close range, and the
+fixed joystick pulse can overshoot. The installed plugin is not required;
+the harness runs the checkout's Navigator and is not included in its ZIP.
+
+TODO: Evaluate releasing a joystick hold as soon as focus arrows appear
+after reviewing the blocking-pulse traces.
