@@ -175,6 +175,8 @@ class NavConfig:
     allow_dim_focus_arrow: bool = False
     hold_plausible_focus: bool = False
     close_joy_radius: float | None = None
+    marker_gap_rounds: int = 0
+    close_camera_bearing_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -342,6 +344,7 @@ class Navigator:
         self._round_index = 0
         self._measure_index = 0
         self._last_inside_marker: tuple[Marker, float, int] | None = None
+        self._marker_reference: tuple[Marker, object, int] | None = None
         self._servo_pulses = 0
         self._servo_dir: str | None = None
         self._round_facing: Any = None
@@ -379,8 +382,12 @@ class Navigator:
                 if inside_marker is not None and inside_marker.kind == 'inside':
                     marker_dist = math.hypot(inside_marker.x - self.cfg.center[0], inside_marker.y - self.cfg.center[1])
                     self._last_inside_marker = (inside_marker, marker_dist, self._round_index)
+                if self._coast_marker_gap(rd):
+                    continue
                 states = rd.states
                 arrows = len(states) >= 2 and tuple(states[-2:]) == (FocusState.ARROWS, FocusState.ARROWS)
+                if rd.marker is not None and self._camera_bearing_step(rd, rd.marker, close=True):
+                    continue
                 if rd.marker is not None and states[-1] is not FocusState.ARROWS and self._face_target(rd, rd.marker):
                     continue
                 effective_last = states[-1]
@@ -666,6 +673,31 @@ class Navigator:
         })
         return _Pulse(state, shift, distance, theta, post)
 
+    def _coast_marker_gap(self, rd: _Round) -> bool:
+        if self.cfg.marker_gap_rounds <= 0:
+            return False
+        if rd.marker is not None:
+            self._marker_reference = (rd.marker, rd.last.frame, self._round_index)
+            return False
+        if self._marker_reference is None:
+            return False
+        marker, frame, observed_round = self._marker_reference
+        age = self._round_index - observed_round
+        if age > self.cfg.marker_gap_rounds:
+            return False
+        shift = self.sensors.shift(frame, rd.last.frame)
+        if (
+            classify_move(shift) is not MoveState.STILL
+            or math.hypot(shift.dx, shift.dy) > 1.5
+            or math.hypot(shift.template_dx, shift.template_dy) > 1.5
+        ):
+            self._marker_reference = None
+            return False
+        # Keep the previous marker for diagnostics only: never steer from stale coordinates.
+        self._event('marker_gap_hold', {'marker': self._marker_fields(marker), 'age_rounds': age})
+        self._sleep(self.cfg.lost_wait)
+        return True
+
     def _stop_if_focused(self, rd: _Round) -> None:
         states = rd.states[-2:]
         if states == (FocusState.ARROWS, FocusState.ARROWS) and self.sensors.can_click(rd.last.frame, states):
@@ -826,14 +858,20 @@ class Navigator:
         if self.cfg.use_blocked_memory:
             self._blocked.note_pulse(self._block_key)
 
-    def _camera_bearing_step(self, rd: _Round, marker: Marker) -> bool:
+    def _camera_bearing_step(self, rd: _Round, marker: Marker, *, close: bool = False) -> bool:
         """Turn toward the marker when enabled and no nameplate is visible.
 
         Require a stable heading and marker, sufficient distance and bearing
         error, an available drag port, and remaining drag and failure budgets.
         Return True after a drag so this round does not move the joystick.
         """
-        if not self.cfg.camera_bearing_enabled or self.ports.camera_drag is None:
+        if self.ports.camera_drag is None:
+            return False
+        close_m = self.cfg.close_camera_bearing_m
+        if close:
+            if close_m is None or marker.kind != 'inside':
+                return False
+        elif not self.cfg.camera_bearing_enabled:
             return False
         if self._camera_dead_drags >= 2 or self._camera_drags >= self.cfg.camera_bearing_max_drags:
             return False
@@ -841,16 +879,28 @@ class Navigator:
             return False
         if rd.h_fan is None or rd.marker_unstable:
             return False
-        dist_m = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1]) / PX_PER_M
-        if dist_m <= self.cfg.camera_face_min_m:
+        dist_px = math.hypot(marker.x - self.cfg.center[0], marker.y - self.cfg.center[1])
+        if close:
+            if close_m is None or dist_px < 2.0 or dist_px / PX_PER_M > close_m:
+                return False
+        elif dist_px / PX_PER_M <= self.cfg.camera_face_min_m:
             return False
         heading = rd.h_fan[0]
-        goal = self._goal_bearing(rd, marker)
+        goal = target_bearing(marker, center=self.cfg.center) if close else self._goal_bearing(rd, marker)
         error = wrap180(goal - heading)
         self._bearing_error = error
         if abs(error) <= self.cfg.camera_bearing_min_error_deg:
             return False
         dx = bearing_drag_dx(error)
+        if close:
+            self._guard(True)
+        self._event('camera_bearing', {
+            'mode': 'close' if close else 'far',
+            'dx': dx,
+            'heading_deg': heading,
+            'bearing_deg': goal,
+            'error_deg': error,
+        })
         ok = bool(self.ports.camera_drag(dx))
         self._camera_drags += 1
         self.log.append({

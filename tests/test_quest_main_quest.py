@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from knock_knock_mac.quest.focus import FocusState, can_click_interact, interact_match, label_has_arrows
-from knock_knock_mac.quest.minimap import MarkerStyle, as_minimap, find_marker
+from knock_knock_mac.quest.minimap import MarkerStyle, as_minimap, find_marker, marker_stable
 from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavSensors, NavStatus
 from knock_knock_mac.quest.ports import QuestPorts
 from knock_knock_mac.quest.profiles import QuestContactName, QuestProfile, QuestSource
@@ -259,3 +259,86 @@ def test_ambiguous_hold_requires_close_marker_or_central_plate(label_x, expected
     assert result.status is expected
     assert len(hold_events(events)) == holds
     assert inputs == []
+
+
+def flicker_marker(name: str):
+    frame = cv2.imread(str(FIXTURES / 'main_quest' / 'flicker' / f'{name}.png'))
+    assert frame is not None
+    return find_marker(frame, style=MarkerStyle.MAIN_QUEST)
+
+
+@pytest.mark.parametrize(('name', 'x', 'y'), [
+    ('dry_0009', 98.5, 92.5),
+    ('dry_0012', 100.5, 91.5),
+    ('dry_0013', 100.0, 94.0),
+    ('dry_0015', 100.0, 94.0),
+    ('dry_0016', 101.5, 96.5),
+    ('dry_0018', 101.5, 96.5),
+    ('dry_0019', 100.0, 94.0),
+    ('dry_0021', 100.0, 94.0),
+    ('dry_0022', 100.0, 94.0),
+    ('move_0006', 104.5, 93.5),
+    ('move_0008', 105.5, 97.5),
+    ('move_0016', 113.5, 105.5),
+    ('move_0052', 98.5, 86.5),
+    ('move_0056', 100.5, 88.5),
+    ('move_0057', 114.5, 107.5),
+    ('move_0058', 114.5, 107.5),
+    ('move_0059', 114.5, 107.5),
+    ('move_0060', 114.5, 107.5),
+    ('move_0061', 114.5, 107.5),
+])
+def test_main_quest_marker_survives_halo_flicker(name, x, y) -> None:
+    marker = flicker_marker(name)
+    assert marker is not None and marker.kind == 'inside'
+    assert (marker.x, marker.y) == pytest.approx((x, y), abs=3)
+
+
+@pytest.mark.parametrize(('first', 'second'), [
+    ('dry_0012', 'dry_0013'),
+    ('dry_0021', 'dry_0022'),
+])
+def test_flicker_markers_stay_stable_across_frames(first, second) -> None:
+    assert marker_stable(flicker_marker(first), flicker_marker(second))
+
+
+def test_halo_rules_reject_post_dialogue_free_minimap() -> None:
+    frame = cv2.imread(str(FIXTURES / 'minimap' / 'extra_nangong_post_dialogue_free_no_marker.png'))
+    assert frame is not None
+    assert find_marker(frame, style=MarkerStyle.MAIN_QUEST) is None
+
+
+def test_close_camera_bearing_replays_move_0008() -> None:
+    """Saved minimap frame: real marker, real camera heading, real observation.
+
+    The pipeline reads heading 272 with the configured PLAYER_CENTER sampling
+    (a default-center single read gives 288); goal bearing 148.27, signed
+    error -123.73, drag displacement +244.
+    """
+    frame = cv2.imread(str(FIXTURES / 'main_quest' / 'flicker' / 'move_0008.png'))
+    assert frame is not None
+    inputs = []
+    drags = []
+
+    def joystick(*args):
+        inputs.append(args)
+        return True
+
+    def camera_drag(dx):
+        drags.append(dx)
+        return True
+
+    ports = QuestPorts(
+        screenshot=lambda: frame,
+        ocr=lambda f, rect: [OcrItem(ANCHOR, 170, 194)],
+        joystick=joystick,
+        camera_drag=camera_drag,
+        is_stopped=lambda: False,
+        sleep=lambda seconds: None,
+    )
+    result = Navigator(
+        ports, ready_config(close_camera_bearing_m=2.0, max_rounds=1),
+    ).navigate(story_profile())
+    assert drags == [244]
+    assert inputs == []
+    assert result.log[0]['kind'] == 'camera_bearing'

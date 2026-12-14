@@ -164,5 +164,19 @@ Navigator then steered away from the ready pose.
 reduce overshoot during close-range corrections; the cap never
 enlarges a smaller radius such as the 5 px focus nudge.
 
+`marker_gap_rounds=2` coasts through short marker dropouts: while the player
+is verifiably stationary (two independent shift measurements agree), a
+missing marker only emits a diagnostic `marker_gap_hold` event and never
+steers from stale coordinates. `close_camera_bearing_m=2.0` enables the
+close-range camera bearing correction (the far sibling stays off): when the
+inside marker is within 2 m, is at least 2 minimap pixels from the player
+center, and has no visible nameplate, the Navigator drags the camera toward
+the minimap bearing instead of steering with the joystick. Per the
+[live camera-turn measurements](../plans/reports/nav-camera-turn-live-261204.md),
+a left drag increases the heading and a right drag decreases it. In a live
+run, watch the sign and absolute error of each `camera_bearing` trace event,
+especially near marker overlap and unregistered drags. Both options are
+opt-in and isolated from default Trust and companion behavior.
+
 TODO: Evaluate releasing a joystick hold as soon as focus arrows appear
 after reviewing the blocking-pulse traces.

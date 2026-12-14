@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from itertools import chain, repeat
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,7 +13,7 @@ from knock_knock_mac.quest.errors import ReasonCode
 from knock_knock_mac.quest.focus import FocusState
 from knock_knock_mac.quest.geometry import move_progress
 from knock_knock_mac.quest.minimap import Marker
-from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavSensors, NavStatus
+from knock_knock_mac.quest.navigator import NavConfig, Navigator, NavSensors, NavStatus, _Look, _Round
 from knock_knock_mac.quest.observer import QuestObservation
 from knock_knock_mac.quest.ports import QuestPorts
 from knock_knock_mac.quest.profiles import QuestContactName, QuestProfile, QuestSource
@@ -967,3 +968,92 @@ def test_close_face_pulse_radius_honors_close_joy_radius(close_joy_radius, expec
         assert row['radius'] == pytest.approx(expected)
         assert math.hypot(row['joy_x2'] - 381.0, row['joy_y2'] - 779.0) == pytest.approx(expected, abs=0.5)
     assert_limits(result, cfg)
+
+
+# ---------------------------------------------------------------- marker gap coast + close camera bearing
+
+
+def _gap_round(look, marker, state=FocusState.PLAIN):
+    return _Round((look, look, look), (0.0, 0.0), marker, False, (state,) * 3, True, (False, None))
+
+
+@pytest.mark.parametrize(('shift', 'ages', 'waits'), [
+    (Shift(0, 0, 1, 0, 0, 1, 4), [1, 2], 0),
+    (Shift(5, 0, 1, 5, 0, 1, 4), [], 2),
+    (Shift(0, 0, 1, 0, 0, 0, 0), [], 2),
+])
+def test_marker_gap_coast_requires_stationary_evidence(shift, ages, waits) -> None:
+    world = SimWorld(npc_x=80.0)
+    cfg = NavConfig(marker_gap_rounds=2, max_rounds=4)
+    nav = Navigator(world.ports(), config=cfg, sensors=replace(world.sensors(), shift=lambda a, b: shift))
+    frame = world.capture()
+    obs = world.observe(frame)
+    look = _Look(frame, obs, QuestScreen.WORLD_COMPANION)
+    present = _gap_round(look, Marker(165.0, 102.2, 'inside'))
+    absent = _gap_round(look, None)
+    scripted = chain(iter([present, absent, absent]), repeat(present))
+    nav._measure_round = lambda names: next(scripted)  # type: ignore[method-assign]
+    nav._face_target = lambda rd, marker: True  # type: ignore[method-assign]
+    events = []
+    nav.ports.input_context['_event_sink'] = lambda kind, fields: events.append((kind, fields))
+    result = nav.navigate(profile())
+    hold_ages = [fields['age_rounds'] for kind, fields in events if kind == 'marker_gap_hold']
+    assert hold_ages == ages
+    assert result.pulses == 0
+    assert world.joystick_calls == 0
+    assert result.signals.count(ReasonCode.WAIT_NPC_SCRIPTED) == waits
+
+
+def test_marker_gap_expiry_resumes_scripted_npc_wait() -> None:
+    world = SimWorld(npc_x=80.0)
+    cfg = NavConfig(marker_gap_rounds=2)
+    shift = Shift(0, 0, 1, 0, 0, 1, 4)
+    nav = Navigator(world.ports(), config=cfg, sensors=replace(world.sensors(), shift=lambda a, b: shift))
+    frame = world.capture()
+    obs = world.observe(frame)
+    look = _Look(frame, obs, QuestScreen.WORLD_COMPANION)
+    present = _gap_round(look, Marker(165.0, 102.2, 'inside'))
+    absent = _gap_round(look, None)
+    scripted = chain(iter([present]), repeat(absent))
+    nav._measure_round = lambda names: next(scripted)  # type: ignore[method-assign]
+    nav._navigate_step = lambda rd: None  # type: ignore[method-assign]
+    events = []
+    nav.ports.input_context['_event_sink'] = lambda kind, fields: events.append((kind, fields))
+    result = nav.navigate(profile())
+    hold_ages = [fields['age_rounds'] for kind, fields in events if kind == 'marker_gap_hold']
+    assert hold_ages == [1, 2]
+    assert result.status is NavStatus.LOST_TARGET
+    assert result.note == 'marker_absent_npc_seen'
+    assert result.signals.count(ReasonCode.WAIT_NPC_SCRIPTED) == 3
+    assert result.pulses == 0
+
+
+@pytest.mark.parametrize(('bearing', 'expected'), [(90.0, -185), (-90.0, 185)])
+def test_close_camera_bearing_drags_toward_close_marker(bearing, expected) -> None:
+    ports, sensors, drags, pulses = _bearing_world(FocusState.ABSENT, bearing, 1.4)
+    sensors = replace(sensors, facing=lambda fr: 0.0)
+    cfg = NavConfig(
+        max_rounds=1, close_camera_bearing_m=2.0,
+        allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN),
+    )
+    result = Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == [expected]
+    assert pulses == []
+    assert result.log[0]['kind'] == 'camera_bearing'
+
+
+@pytest.mark.parametrize(('focus', 'dist_m'), [
+    (FocusState.ABSENT, 2.1),
+    (FocusState.PLAIN, 1.4),
+    (FocusState.ABSENT, 0.3),
+])
+def test_close_camera_bearing_negative_cases_no_drag(focus, dist_m) -> None:
+    """No close drag beyond the opt-in radius, with a visible plate, or overlapping the player."""
+    ports, sensors, drags, pulses = _bearing_world(focus, 90.0, dist_m)
+    sensors = replace(sensors, facing=lambda fr: 0.0)
+    cfg = NavConfig(
+        max_rounds=1, close_camera_bearing_m=2.0,
+        allowed_world_screens=(QuestScreen.UNKNOWN, QuestScreen.WORLD_PLAIN),
+    )
+    Navigator(ports, config=cfg, sensors=sensors).navigate(profile())
+    assert drags == []

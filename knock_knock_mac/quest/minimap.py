@@ -365,7 +365,7 @@ def _find_main_quest_marker(mini: np.ndarray) -> Marker | None:
         return None
 
     yy, xx = np.ogrid[:MINIMAP_SIZE, :MINIMAP_SIZE]
-    _, sat, val = cv2.split(hsv)
+    hue, sat, val = cv2.split(hsv)
     best: tuple[int, float, float, float] | None = None
     for raw_x, raw_y, raw_radius in circles[0]:
         x, y, radius = float(raw_x), float(raw_y), float(raw_radius)
@@ -373,12 +373,25 @@ def _find_main_quest_marker(mini: np.ndarray) -> Marker | None:
         if from_center > _DISC_RADIUS:
             continue
         distance = np.hypot(xx - x, yy - y)
-        ring_pixels = int(np.count_nonzero((mask != 0) & (abs(distance - radius) <= 2.5)))
+        ring = (mask != 0) & (abs(distance - radius) <= 2.5)
+        ring_pixels = int(np.count_nonzero(ring))
         dark_outline = int(np.count_nonzero((val < 70) & (distance >= radius) & (distance <= radius + 3)))
-        white_border = int(np.count_nonzero((sat < 65) & (val > 185) & (distance < 17)))
-        # A partial ring is valid when the player covers it; white-bordered shop icons are not.
-        if ring_pixels < 45 or dark_outline < 16 or white_border > 90:
+        # The animated halo can brighten the outline; a strong red ring needs less dark support.
+        if ring_pixels < 45 or dark_outline < (11 if ring_pixels >= 90 else 16):
             continue
+        white = (sat < 65) & (val > 185) & (distance < 17)
+        if np.count_nonzero(white) > 90:
+            # The player's white wings are separate from the red ring, unlike a shop's white trim.
+            px, py = PLAYER_CENTER
+            if math.hypot(x - px, y - py) > 10:
+                continue
+            yellow_arrow = (
+                (hue >= 19) & (hue <= 38) & (sat >= 90) & (val >= 180)
+                & ((xx - px) ** 2 + (yy - py) ** 2 <= 10 ** 2) & (distance < 13)
+            )
+            near_ring = cv2.dilate(ring.astype(np.uint8), np.ones((5, 5), dtype=np.uint8)) != 0
+            if np.count_nonzero(yellow_arrow) < 50 or np.count_nonzero(white & near_ring) > 12:
+                continue
         if best is None or ring_pixels > best[0]:
             best = (ring_pixels, x, y, from_center)
     if best is None:

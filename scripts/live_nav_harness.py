@@ -296,6 +296,7 @@ def main() -> int:
         allowed_world_screens=(QuestScreen.WORLD_PLAIN,), marker_style=MarkerStyle.MAIN_QUEST,
         allow_dim_focus_arrow=True, max_pulses=args.max_pulses, max_seconds=args.max_seconds,
         hold_plausible_focus=True, close_joy_radius=45.0,
+        marker_gap_rounds=2, close_camera_bearing_m=2.0,
     )
     with (run_dir / 'trace.jsonl').open('w', encoding='utf-8') as trace:
         live = LivePorts(
