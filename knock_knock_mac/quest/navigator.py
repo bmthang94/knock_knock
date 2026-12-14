@@ -26,6 +26,7 @@ from .geometry import (
 from .minimap import (
     PLAYER_CENTER,
     Marker,
+    MarkerStyle,
     camera_heading,
     find_marker,
     heading_median,
@@ -170,6 +171,8 @@ class NavConfig:
     camera_bearing_min_error_deg: float = 25.0
     feet_center: tuple[float, float] = (960.0, 820.0)
     feet_zone_px: float = 150.0
+    marker_style: MarkerStyle = MarkerStyle.VIOLET
+    allow_dim_focus_arrow: bool = False
 
 
 @dataclass(frozen=True)
@@ -290,9 +293,13 @@ class Navigator:
         self.sensors = NavSensors(
             observe=injected.observe or (lambda frame: build_observation(frame, self.ports.ocr(frame, None))),
             heading=injected.heading or (lambda frames: heading_median(frames, center=self.cfg.center)),
-            marker=injected.marker or find_marker,
+            marker=injected.marker or (lambda frame: find_marker(frame, style=self.cfg.marker_style)),
             shift=injected.shift or measure,
-            focus=injected.focus or label_has_arrows,
+            focus=injected.focus or (
+                lambda frame, items, names: label_has_arrows(
+                    frame, items, names, allow_dim_arrow=self.cfg.allow_dim_focus_arrow,
+                )
+            ),
             can_click=injected.can_click or can_click_interact,
             offscreen=injected.offscreen or offscreen_indicator,
             route=injected.route or find_route_dots,

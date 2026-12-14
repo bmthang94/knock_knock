@@ -34,6 +34,8 @@ _TRACKER_EXCLUSION: tuple[int, int, int, int] = (0, 130, 470, 340)
 # The upper HUD may contain an NPC name but is never an overhead nameplate.
 _HUD_TOP_EXCLUSION: tuple[int, int, int, int] = (0, 0, 700, 130)
 WHITE_LEVEL = 200
+_DIM_ARROW_LEVEL = 185
+_DIM_ARROW_MIN_AREA_RATIO = 0.25
 INTERACT_THRESHOLD = 0.85
 INTERACT_CENTER: tuple[int, int] = (1576, 801)
 INTERACT_TOLERANCE = 12
@@ -158,7 +160,13 @@ def _valid_arrow(cluster: _Cluster, text: _Cluster) -> bool:
     )
 
 
-def _classify_label(frame: Any, item: OcrItem) -> FocusState:
+def _arrow_sides(clusters: Iterable[_Cluster], text: _Cluster) -> tuple[list[_Cluster], list[_Cluster]]:
+    left = [c for c in clusters if text.x0 - _ARROW_GAP[1] <= c.x1 <= text.x0 - _ARROW_GAP[0]]
+    right = [c for c in clusters if text.x1 + _ARROW_GAP[0] <= c.x0 <= text.x1 + _ARROW_GAP[1]]
+    return left, right
+
+
+def _classify_label(frame: Any, item: OcrItem, *, allow_dim_arrow: bool = False) -> FocusState:
     if frame is None or getattr(frame, 'ndim', 0) != 3:
         return FocusState.AMBIGUOUS
     height, width = frame.shape[:2]
@@ -178,9 +186,7 @@ def _classify_label(frame: Any, item: OcrItem) -> FocusState:
     if not texts:
         return FocusState.AMBIGUOUS
     text = max(texts, key=lambda c: c.area)
-    others = [c for c in clusters if c is not text]
-    left = [c for c in others if text.x0 - _ARROW_GAP[1] <= c.x1 <= text.x0 - _ARROW_GAP[0]]
-    right = [c for c in others if text.x1 + _ARROW_GAP[0] <= c.x0 <= text.x1 + _ARROW_GAP[1]]
+    left, right = _arrow_sides(clusters, text)
     left_ok = [c for c in left if _valid_arrow(c, text)]
     right_ok = [c for c in right if _valid_arrow(c, text)]
     if len(left_ok) == 1 and len(right_ok) == 1:
@@ -188,11 +194,23 @@ def _classify_label(frame: Any, item: OcrItem) -> FocusState:
         if _ARROW_AREA_RATIO[0] <= ratio <= _ARROW_AREA_RATIO[1]:
             return FocusState.ARROWS
         return FocusState.AMBIGUOUS
+    if allow_dim_arrow and len(left_ok) + len(right_ok) == 1:
+        # Preserve a bright glyph as evidence; only allow its partner to be dimmer.
+        dim_left, dim_right = _arrow_sides(_clusters(gray > _DIM_ARROW_LEVEL, x0, y0), text)
+        bright_side, dim_side = (dim_left, dim_right) if left_ok else (dim_right, dim_left)
+        bright_ok = [c for c in bright_side if _valid_arrow(c, text)]
+        dim_ok = [c for c in dim_side if _valid_arrow(c, text)]
+        if len(bright_ok) == len(dim_ok) == 1:
+            ratio = dim_ok[0].area / bright_ok[0].area
+            if _DIM_ARROW_MIN_AREA_RATIO <= ratio <= _ARROW_AREA_RATIO[1]:
+                return FocusState.ARROWS
     quiet = all(c.area < _NOISE_AREA for c in left + right)
     return FocusState.PLAIN if quiet else FocusState.AMBIGUOUS
 
 
-def label_has_arrows(frame: Any, ocr_items: Iterable[OcrItem], names: Sequence[str]) -> FocusState:
+def label_has_arrows(
+    frame: Any, ocr_items: Iterable[OcrItem], names: Sequence[str], *, allow_dim_arrow: bool = False,
+) -> FocusState:
     """名牌是否带 ◀▶：ARROWS / PLAIN / ABSENT（OCR 没找到名牌）/ AMBIGUOUS（多个名牌或图像不确定）。
 
     OCR 文字里的 ``<``、``>`` 之类只用来容忍识别误差，不作为证据；一定要在图像上看到左右对称的白色箭头块。
@@ -203,7 +221,7 @@ def label_has_arrows(frame: Any, ocr_items: Iterable[OcrItem], names: Sequence[s
         return FocusState.AMBIGUOUS
     if label is None:
         return FocusState.ABSENT
-    return _classify_label(frame, label)
+    return _classify_label(frame, label, allow_dim_arrow=allow_dim_arrow)
 
 
 @lru_cache(maxsize=1)

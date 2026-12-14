@@ -89,6 +89,11 @@ class Marker:
     kind: Literal['inside', 'edge']
 
 
+class MarkerStyle(str, Enum):
+    VIOLET = 'violet'
+    MAIN_QUEST = 'main_quest'
+
+
 def angle_delta(a: float, b: float) -> float:
     """从 a 转到 b 的最短有向角差，范围 [-180, 180)。"""
     return (b - a + 180.0) % 360.0 - 180.0
@@ -348,12 +353,48 @@ def _circle_purple_score(mini: np.ndarray, x: float, y: float, radius: float) ->
     return float(values[:, 1].mean() + values[:, 2].mean())
 
 
-def find_marker(img: Any) -> Marker | None:
+def _find_main_quest_marker(mini: np.ndarray) -> Marker | None:
+    hsv = cv2.cvtColor(mini, cv2.COLOR_BGR2HSV)
+    # The story star's orange ring is redder than the player's yellow arrow.
+    mask = cv2.inRange(hsv, (3, 185, 140), (13, 255, 255))
+    circles = cv2.HoughCircles(
+        mask, cv2.HOUGH_GRADIENT, dp=1, minDist=16,
+        param1=75, param2=6, minRadius=10, maxRadius=16,
+    )
+    if circles is None:
+        return None
+
+    yy, xx = np.ogrid[:MINIMAP_SIZE, :MINIMAP_SIZE]
+    _, sat, val = cv2.split(hsv)
+    best: tuple[int, float, float, float] | None = None
+    for raw_x, raw_y, raw_radius in circles[0]:
+        x, y, radius = float(raw_x), float(raw_y), float(raw_radius)
+        from_center = math.hypot(x - CENTER[0], y - CENTER[1])
+        if from_center > _DISC_RADIUS:
+            continue
+        distance = np.hypot(xx - x, yy - y)
+        ring_pixels = int(np.count_nonzero((mask != 0) & (abs(distance - radius) <= 2.5)))
+        dark_outline = int(np.count_nonzero((val < 70) & (distance >= radius) & (distance <= radius + 3)))
+        white_border = int(np.count_nonzero((sat < 65) & (val > 185) & (distance < 17)))
+        # A partial ring is valid when the player covers it; white-bordered shop icons are not.
+        if ring_pixels < 45 or dark_outline < 16 or white_border > 90:
+            continue
+        if best is None or ring_pixels > best[0]:
+            best = (ring_pixels, x, y, from_center)
+    if best is None:
+        return None
+    _, x, y, from_center = best
+    return Marker(x, y, 'edge' if from_center >= MARKER_EDGE_RADIUS else 'inside')
+
+
+def find_marker(img: Any, *, style: MarkerStyle = MarkerStyle.VIOLET) -> Marker | None:
     """找目标星标；多个紫色圆并列时优先路线末端附近的亮色发光圆，暗色残环不盖过它。"""
     try:
         mini = as_minimap(img)
     except ValueError:
         return None
+    if style is MarkerStyle.MAIN_QUEST:
+        return _find_main_quest_marker(mini)
     circles = cv2.HoughCircles(
         purple_mask(mini), cv2.HOUGH_GRADIENT, dp=1, minDist=20,
         param1=100, param2=10, minRadius=_MARKER_MIN_RADIUS, maxRadius=_MARKER_MAX_RADIUS,
